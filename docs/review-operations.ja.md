@@ -93,8 +93,11 @@ HTTPエラーは状態番号だけを`provider_http_status`へ残します。Ope
 
 ### 有効化を妨げる未解決の指摘
 
-OpenAI Codex（`gpt-6.2-sol`）による`73cd252..686c746`の事後レビュー（2026-11-30）。自動レビューへの指摘
-（AR-1〜5、DOC-1）はsourceで修正済み。以下は未修正で、hubとgateはoffのままとします。
+OpenAI Codex（`gpt-6.2-sol`）による`73cd252..686c746`の事後レビューと、`9492908`の再確認（2026-11-30）。
+再確認では最初の修正が不完全と判定された。自動レビューへの指摘（AR-1〜5、RECHECK-1〜6）は、
+[自動レビューの手順](automatic-dual-review.ja.md#呼出し上限と再試行)に記す限界つきでsourceで対応した。liveでの受入はない。
+RECHECK-1の主張のうち1点は、このリポジトリの実測と一致しなかった（`pull_request_target`のrunの`head_sha`は
+PRのhead）。以下は未修正で、hubとgateはoffのままとします。
 
 - **GATE-1（blocking）：** App IDとCheck名だけでは、どのCIが動いたかを証明できない。PRが変更できるworkflowは、
   同じAppから同じ名前のCheckを出せる。

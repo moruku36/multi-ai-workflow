@@ -1,11 +1,13 @@
 """Offline cases for who may spend, on what, how often and for how long."""
 from copy import deepcopy
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import signal
 import socket
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -16,24 +18,35 @@ import automatic_dual_review as auto
 import http.client
 import ocr_mimo_connection as connection
 import review_admission as admission
+import review_lane_worker as worker
 from check_review_preflight import BASE, HEAD, ready, offline
 
-NOW = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+ROOT = Path(__file__).resolve().parents[1]
+DAY = "2026-11-30"
 HTTP = http.client.HTTPConnection
 
 
-def relay_exchange(message, **kwargs):
-    raw = json.dumps({"model": connection.MODEL, "choices": [{
-        "finish_reason": "tool_calls", "message": message}]}).encode()
-    relay = auto.BoundedReviewRelay(live=True, api_key="k", **kwargs)
+def relay_exchange(message, raw=None, **extra):
+    """The relay, and the bytes the CLI would receive, or None if it was stopped."""
+    raw = raw or json.dumps({"model": connection.MODEL, "choices": [{
+        "finish_reason": "tool_calls", "message": message}], **extra}).encode()
+    relay = auto.BoundedReviewRelay(live=True, api_key="k")
     request = {"model": connection.MODEL, "messages": [{"role": "user", "content": "x"}]}
     with patch.object(connection.Relay, "_forward", lambda _self, _body: raw):
         try:
-            relay.exchange(json.dumps(request).encode(), "Bearer " + relay.token,
-                           "/v1/chat/completions")
+            return relay, relay.exchange(json.dumps(request).encode(), "Bearer " + relay.token,
+                                         "/v1/chat/completions")
         except connection.ProbeError:
-            return relay, False
-    return relay, True
+            return relay, None
+
+
+def spawn_beat(path):
+    """A child that writes while it lives; bounded and detached from our output, so a
+    failing case can neither leak it nor hang its caller."""
+    subprocess.Popen([sys.executable, "-c", "import sys,time\n"
+                      "for _ in range(200): open(sys.argv[1],'a').write('x'); time.sleep(.05)",
+                      str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
 
 
 def call(name):
@@ -92,7 +105,7 @@ class Admission(unittest.TestCase):
 
     def test_pull_request_is_read_again_before_each_lane(self):
         moved = lambda pr: {**pr, "head": {**pr["head"], "sha": "f" * 40}}
-        # Reads: before reservation, before each lane, final.
+        # PR reads: before reservation, before each lane, final.
         for keep, statuses in ((1, ("NOT_STARTED", "NOT_STARTED")),
                                (2, ("completed", "NOT_STARTED"))):
             with offline() as h:
@@ -107,70 +120,119 @@ class Admission(unittest.TestCase):
                 h.cloudflare.assert_not_called()
                 self.assertEqual(h.alibaba.call_count, keep - 1)
 
-    def test_daily_budget_counts_todays_reservations_across_heads(self):
-        def check(used_today, runs=3, **changes):
-            def api(_method, path, _payload=None):
-                if "/actions/" in path:
-                    self.assertIn("created=%3E%3D2026-11-29&", path)
-                    rows = [{"head_sha": str(i) * 40, "conclusion": "failure"}
-                            for i in range(runs)]
-                    # Skipped fork runs are never looked up and cannot use the budget.
-                    rows.append({"head_sha": "not-a-sha", "conclusion": "skipped"})
-                    return {"total_count": len(rows), "workflow_runs": rows, **changes}
-                mine = used_today if "/" + "0" * 40 + "/" in path else 0
-                rows = [{"started_at": "2026-11-30T00:00:00Z"}] * mine + [
-                    {"started_at": "2026-11-29T23:59:59Z"}]
-                return {"total_count": len(rows), "check_runs": rows}
-            admission.require_daily_budget(api, "example/repo", NOW)
+    def ledger(self, before, mine=None, after=(), suites=5, total=None):
+        """Run one claim against a ledger holding the given IDs before it."""
+        calls, rows = [], [{"id": i} for i in before]
+        name = admission.LEDGER + DAY
 
-        check(admission.MAX_RESERVATIONS_PER_UTC_DAY - 1)
-        for kwargs in ({"used_today": 6}, {"used_today": 7},
-                       {"used_today": 0, "total_count": 101}, {"used_today": 0, "total_count": None},
-                       {"used_today": 0, "workflow_runs": None},
-                       {"used_today": 0, "workflow_runs": [], "total_count": 1},
-                       {"used_today": 0, "total_count": 1,
-                        "workflow_runs": [{"head_sha": "x", "conclusion": None}]}):
+        def api(method, path, payload=None):
+            calls.append((method, path))
+            if method == "POST":
+                self.assertEqual(path, "/repos/example/repo/check-runs")
+                rows.append({**payload, "id": 50, "app": {"slug": "github-actions"}, **(mine or {})})
+                rows.extend({"id": i} for i in after)
+                return {"id": 50}
+            self.assertIn("/commits/" + admission.LEDGER_COMMIT + "/", path)
+            if "/check-suites" in path:
+                return {"total_count": suites}
+            self.assertIn("check_name=" + name + "&filter=all", path)
+            return {"total_count": len(rows) if total is None else total, "check_runs": rows}
+
+        admission.require_daily_budget(api, "example/repo", DAY)
+        admission.claim_slot(api, "example/repo", DAY, BASE + ":" + HEAD)
+        return calls
+
+    def test_sixth_reservation_of_the_day_is_the_last(self):
+        self.ledger([])
+        self.ledger([1, 2, 3, 4, 5])
+        for before in ([1, 2, 3, 4, 5, 6], list(range(1, 9))):
             with self.assertRaises(ValueError):
-                check(**kwargs)
+                self.ledger(before)
+
+    def test_concurrent_writers_cannot_both_take_the_last_slot(self):
+        # Another writer's entry appeared between the count and ours.
+        with self.assertRaises(ValueError):
+            self.ledger([1, 2, 3, 4, 5], after=[49])
+        self.ledger([1, 2, 3, 4, 5], after=[51])
+
+    def test_ledger_entry_is_read_back_exactly_from_a_complete_listing(self):
+        for change in ({"id": 51}, {"name": "x"}, {"head_sha": HEAD}, {"external_id": "x"},
+                       {"app": None}, {"app": {"slug": "other"}}, {"id": None}, {"id": True}):
+            with self.assertRaises(ValueError):
+                self.ledger([1], mine=change)
+        for kwargs in ({"suites": 1000}, {"suites": None}, {"suites": True}, {"total": 250},
+                       {"total": 0}, {"before": [1, 1]}):
+            with self.assertRaises(ValueError):
+                self.ledger(**{"before": [1], **kwargs})
+
+    def test_ledger_commit_matches_the_central_hub_anchor(self):
+        config = json.loads((ROOT / "config/central-review-hub.json").read_text())
+        self.assertEqual(admission.LEDGER_COMMIT, config["anchor_sha"])
 
     def test_exhausted_budget_stops_the_controller_before_reserving(self):
         with offline() as h:
             ready(h)
-            h.used = admission.MAX_RESERVATIONS_PER_UTC_DAY
+            h.ledger[:] = [{"id": i} for i in range(6)]
             self.stopped(h, "PREFLIGHT_REJECTED")
             h.reserve.assert_not_called()
 
-    def test_budget_rejects_receipts_without_a_usable_time(self):
-        for started in (None, "", "yesterday", 5, "2026-11-30T00:00:00+00:00"):
-            def api(_method, path, _payload=None, started=started):
-                if "/actions/" in path:
-                    return {"total_count": 1, "workflow_runs": [
-                        {"head_sha": "0" * 40, "conclusion": None}]}
-                return {"total_count": 1, "check_runs": [{"started_at": started}]}
+    def test_unclaimed_slot_never_spends(self):
+        with offline() as h:
+            ready(h)
+            with patch.object(admission, "claim_slot", side_effect=ValueError("lost")):
+                self.stopped(h, "RESERVATION_FAILED_OR_UNKNOWN")
+
+    def test_base_must_be_the_live_tip_of_main(self):
+        for tip in ("f" * 40, None):
+            with offline() as h:
+                ready(h)
+                h.tip = tip
+                self.stopped(h, "PREFLIGHT_REJECTED")
+                h.reserve.assert_not_called()
+        for ref in (None, {}, {"ref": "refs/heads/dev", "object": {"sha": BASE}}):
             with self.assertRaises(ValueError):
-                admission.require_daily_budget(api, "example/repo", NOW)
+                admission.require_base_tip(lambda *_a, ref=ref: ref, "example/repo", BASE)
+
+    def test_pull_request_changed_during_the_last_lane_is_never_a_success(self):
+        for change in (lambda pr: {**pr, "state": "closed"},
+                       lambda pr: {**pr, "base": {**pr["base"], "ref": "dev"}},
+                       lambda pr: {**pr, "head": {**pr["head"], "repo": None}}, lambda pr: None):
+            with offline() as h:
+                ready(h)
+                h.live[:] = [h.pr] * 3 + [change(h.pr)]
+                with self.assertRaises(ValueError):
+                    auto.main()
+                h.cloudflare.assert_called_once()
+                self.assertEqual(json.loads(h.receipt.read_bytes())["status"], "STALE")
+                self.assertEqual(h.api.call_args.args[2]["conclusion"], "failure")
 
     def test_incomplete_listing_never_proves_the_marker_absent(self):
-        for page in ({"total_count": 250, "check_runs": []}, {"check_runs": []},
-                     {"total_count": 0}, [], None, {"total_count": True, "check_runs": [{}]},
-                     {"total_count": 101, "check_runs": [{}] * 101}):
-            with patch.object(auto, "api", side_effect=[page, AssertionError("posted")]):
+        for suites, page in ((5, {"total_count": 250, "check_runs": []}), (5, {"check_runs": []}),
+                             (5, {"total_count": 0}), (5, []), (5, None),
+                             (5, {"total_count": True, "check_runs": [{}]}),
+                             (5, {"total_count": 101, "check_runs": [{}] * 101}),
+                             (1000, {"total_count": 0, "check_runs": []}),
+                             (None, {"total_count": 0, "check_runs": []})):
+            replies = [{"total_count": suites}, page]
+            with patch.object(auto, "api", side_effect=replies) as api:
                 with self.assertRaises(ValueError):
                     auto.reserve("example/repo", BASE, HEAD)
+            self.assertNotIn("POST", [c.args[0] for c in api.call_args_list])
 
     def test_reservation_is_read_back_exactly_before_spending(self):
         good = {"id": 7, "name": "dual-review-receipt", "head_sha": HEAD,
                 "external_id": BASE + ":" + HEAD, "status": "in_progress",
                 "app": {"slug": "github-actions"}}
         empty = {"total_count": 0, "check_runs": []}
-        with patch.object(auto, "api", side_effect=[empty, {"id": 7}, good]):
+        few = {"total_count": 5}
+        with patch.object(auto, "api", side_effect=[few, empty, {"id": 7}, good]):
             self.assertEqual(auto.reserve("example/repo", BASE, HEAD), 7)
         for change in ({"id": 8}, {"name": "x"}, {"head_sha": BASE}, {"external_id": "x"},
                        {"status": "completed"}, {"app": None}, {"app": {"slug": "other"}}):
-            with patch.object(auto, "api", side_effect=[empty, {"id": 7}, {**good, **change}]):
+            with patch.object(auto, "api", side_effect=[few, empty, {"id": 7}, {**good, **change}]):
                 with self.assertRaises(ValueError):
                     auto.reserve("example/repo", BASE, HEAD)
-        with patch.object(auto, "api", side_effect=[empty, {"id": None}]):
+        with patch.object(auto, "api", side_effect=[few, empty, {"id": None}]):
             with self.assertRaises(ValueError):
                 auto.reserve("example/repo", BASE, HEAD)
 
@@ -191,16 +253,44 @@ class Admission(unittest.TestCase):
 
     def test_only_output_tools_reach_the_cli(self):
         for name in ("task_done", "code_comment"):
-            self.assertTrue(relay_exchange({"content": None, "tool_calls": [call(name)]})[1])
+            self.assertIsNotNone(relay_exchange({"content": None, "tool_calls": [call(name)]})[1])
         for message in ({"tool_calls": [call("file_read")]},
                         {"tool_calls": [call("task_done"), call("code_search")]},
                         {"tool_calls": [call("Task_Done")]}, {"tool_calls": [call(None)]},
-                        {"tool_calls": [{}]}, {"tool_calls": {"function": "file_read"}},
                         {"content": "x", "function_call": {"name": "file_read"}}):
             relay, forwarded = relay_exchange({"content": None, **message})
-            self.assertFalse(forwarded)
+            self.assertIsNone(forwarded)
             self.assertTrue(relay.halted)
             self.assertEqual((relay.response_reason, relay.completed), ("unexpected_tools", 0))
+
+    def test_cli_receives_only_the_rebuilt_reply(self):
+        message = {"content": None, "tool_calls": [{**call("task_done"), "extra": "x",
+                                                    "Function": {"name": "file_read"}}],
+                   "Tool_Calls": [call("file_read")], "extra": "x"}
+        forwarded = relay_exchange(message, extra="file_read")[1]
+        self.assertEqual(json.loads(forwarded), {
+            "object": "chat.completion", "model": connection.MODEL, "usage": {},
+            "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                "role": "assistant", "content": None, "tool_calls": [call("task_done")]}}]})
+
+    def test_duplicate_or_malformed_fields_are_rejected_not_interpreted(self):
+        good = json.dumps([call("task_done")])
+        bad = json.dumps([call("file_read")])
+        shape = '{"model":"%s","choices":[{"finish_reason":"tool_calls","message":{%%s}}]}' % connection.MODEL
+        raws = [shape % ('"tool_calls":%s,"tool_calls":%s' % pair)
+                for pair in ((bad, good), (good, bad), (good, good))]
+        raws += [shape % ('"tool_calls":' + value) for value in (
+            '{"function":"file_read"}', '[{}]', '[null]', '"file_read"', '[[]]',
+            good.replace('"id": "1"', '"id": ""'), good.replace('"function", "function"', '"x", "function"'),
+            good.replace('"{}"', '{}'))]
+        raws += [shape % '"content":[1]', shape % '"content":NaN', "not json", "[]", "null",
+                 '{"model":"%s","choices":[]}' % connection.MODEL,
+                 (shape % '"content":"x"').replace("]}", ',{"message":{}}]}')]
+        for raw in raws:
+            relay, forwarded = relay_exchange(None, raw=raw.encode())
+            self.assertIsNone(forwarded, raw)
+            self.assertTrue(relay.halted)
+            self.assertIn(relay.response_reason, ("malformed_response", "unexpected_tools"))
 
     def test_oversized_security_request_is_known_before_reservation(self):
         with offline() as h:
@@ -220,9 +310,10 @@ class Admission(unittest.TestCase):
             start = time.monotonic()
             auto.main()
             for lane, seconds in auto.LANE_SECONDS.items():
+                self.assertTrue(seconds <= h.ends[lane] - start < seconds + 30)
                 deadline = getattr(h, lane).call_args.kwargs["attempt_deadline"]
-                self.assertTrue(seconds <= deadline - start < seconds + 30)
-        text = (Path(__file__).resolve().parents[1]
+                self.assertEqual(deadline, h.ends[lane] - auto.LANE_GRACE)
+        text = (ROOT
                 / ".github/workflows/automatic-dual-review.yml").read_text()
         self.assertIn("timeout-minutes: 8", text)
         self.assertLess(sum(auto.LANE_SECONDS.values()), 8 * 60 - 60)
@@ -270,12 +361,112 @@ class DeadlineCases(unittest.TestCase):
                 self.assertEqual((relay.stop_reason, relay.payload_budget.attempts),
                                  ("deadline", 1))
 
+    def test_nothing_is_sent_when_connecting_outlasts_the_deadline(self):
+        sent = []
+
+        class Slow:
+            sock = None
+
+            def connect(self):
+                time.sleep(0.4)
+
+            def request(self, *args):
+                sent.append(args)
+
+            def close(self):
+                pass
+
+        with patch.object(connection.http.client, "HTTPSConnection", lambda *_a, **_k: Slow()):
+            for sender in (auto.BoundedGuidanceSender, auto.BoundedReviewRelay):
+                relay = sender(live=True, api_key="k", attempt_deadline=time.monotonic() + 0.1)
+                with self.assertRaises(connection.ProbeError):
+                    relay._forward(b"{}")
+                self.assertEqual((relay.stop_reason, sent), ("deadline", []))
+
     def test_response_inside_the_deadline_is_returned_whole(self):
         with self.serve(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n"):
             relay = auto.BoundedGuidanceSender(live=True, api_key="k",
                                                attempt_deadline=time.monotonic() + 20)
             self.assertEqual(relay._forward(b"{}"), b"xxx")
         self.assertIsNone(relay.stop_reason)
+
+
+class WorkerCases(unittest.TestCase):
+    """Real forked workers."""
+
+    def failed(self, lane, run, seconds):
+        start = time.monotonic()
+        with self.assertRaises(auto.LaneError) as caught:
+            worker.supervise(lane, run, start + seconds)
+        self.assertLess(time.monotonic() - start, seconds + 3)
+        return caught.exception
+
+    def test_result_and_lane_diagnostics_cross_the_boundary(self):
+        self.assertEqual(worker.supervise("cloudflare", lambda: {"findings": []},
+                                          time.monotonic() + 20), {"findings": []})
+
+        def fail():
+            raise auto.LaneError("cloudflare", "response_validation")
+        self.assertEqual(self.failed("cloudflare", fail, 20).diagnostics["failure_stage"],
+                         "response_validation")
+
+        def foreign():
+            raise auto.LaneError("alibaba", "response_validation")
+        for run in (foreign, lambda: 1 / 0, lambda: os._exit(0), lambda: None, lambda: {"x": object()},
+                    lambda: {"x": "y" * (worker.MAX_RESULT_BYTES + 1)}):
+            self.assertEqual(self.failed("cloudflare", run, 20).diagnostics["failure_stage"],
+                             "lane_worker")
+
+    def test_stuck_lane_and_its_children_die_at_the_deadline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            beat = Path(tmp) / "beat"
+
+            def stuck():
+                spawn_beat(beat)
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                time.sleep(12)
+            self.failed("alibaba", stuck, 2)
+            size = beat.stat().st_size
+            self.assertGreater(size, 0)
+            time.sleep(0.5)
+            self.assertEqual(beat.stat().st_size, size)
+
+    def test_children_do_not_outlive_a_finished_lane(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            beat = Path(tmp) / "beat"
+
+            def leaves_child():
+                spawn_beat(beat)
+                while not beat.exists():
+                    time.sleep(0.05)
+                return {"findings": []}
+            worker.supervise("alibaba", leaves_child, time.monotonic() + 20)
+            size = beat.stat().st_size
+            time.sleep(0.5)
+            self.assertEqual(beat.stat().st_size, size)
+
+    def test_worker_holds_only_its_own_provider_key(self):
+        keys = {"MIMO_API_KEY": "m", "OPENAI_API_KEY": "o", "GH_TOKEN": "g"}
+        names = lambda: {"names": sorted(set(keys) & set(os.environ))}
+        with patch.dict(os.environ, keys):
+            for lane, key in (("alibaba", "MIMO_API_KEY"), ("cloudflare", "OPENAI_API_KEY")):
+                self.assertEqual(worker.supervise(lane, names, time.monotonic() + 20),
+                                 {"names": [key]})
+            self.assertEqual(names()["names"], sorted(keys))
+
+    def test_controller_runs_both_lanes_in_workers(self):
+        with offline() as h:
+            ready(h)
+            h.alibaba.side_effect = lambda *_a, **_k: time.sleep(12)
+            h.cloudflare.side_effect = lambda *_a, **_k: {"findings": [], "unresolved": []}
+            with patch.object(auto, "supervise", worker.supervise), \
+                    patch.dict(auto.LANE_SECONDS, {"alibaba": 1}):
+                with self.assertRaises(ValueError):
+                    auto.main()
+            lanes = json.loads(h.receipt.read_bytes())["lanes"]
+            self.assertEqual((lanes["alibaba"]["status"], lanes["cloudflare"]["status"]),
+                             ("FAILED_OR_UNKNOWN", "completed"))
+            self.assertEqual(lanes["alibaba"]["diagnostics"]["failure_stage"], "lane_worker")
 
 
 if __name__ == "__main__":

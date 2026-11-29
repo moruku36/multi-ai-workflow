@@ -69,8 +69,7 @@ class Selected(unittest.TestCase):
         with patch.object(auto, 'api', return_value=marker) as api:
             with self.assertRaises(ValueError):
                 auto.reserve('example/repo', 'base', 'head')
-        self.assertEqual(api.call_count, 1)
-        self.assertEqual(api.call_args.args[0], 'GET')
+        self.assertEqual({call.args[0] for call in api.call_args_list}, {'GET'})
 
 if __name__ == '__main__':
     suite = unittest.TestSuite(Selected(name) for name in (

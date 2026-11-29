@@ -27,15 +27,17 @@ from review_budget import (  # noqa: F401 (re-exported limits)
     BudgetExceeded, MAX_CUMULATIVE_PAYLOAD_BYTES, MAX_GUIDANCE_REQUEST_BYTES,
     MAX_REQUEST_BYTES, PayloadBudget, effective_attempt_cap)
 import review_admission
+from review_lane_worker import supervise
 import review_providers
+import review_response
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_SOURCE = 65536  # Compatibility name; no caller may raise this via PR input.
 MAX_DIFF_BYTES = 65536
 MAX_SNAPSHOT_BYTES = 65536
 MAX_LANE_CALLS = MAX_CALLS
-LANE_SECONDS = {'alibaba': 170, 'cloudflare': 180}  # Whole lane; the job allows 480.
-REVIEW_TOOLS = frozenset(('task_done', 'code_comment'))
+LANE_SECONDS = {'alibaba': 175, 'cloudflare': 185}  # Worker killed; the job allows 480.
+LANE_GRACE = 5  # The lane stops itself this long before its worker is killed.
 MAX_OUTPUT_TOKENS = 2048
 _MAX_FAILURE_OUTPUT_BYTES = 262144
 _CLI_RUN_FAILURE_FIELD = 'cli_run_failure_classification'
@@ -87,31 +89,14 @@ class BoundedReviewRelay(ReviewRelay):
         # Observe before inherited ReviewRelay validation replaces the failure.
         observe_response_reason('alibaba', self, response)
         # --tools limits what the CLI advertises, not what it dispatches.
-        if unlisted_tools(response):
-            self.halted = True
+        try:
+            return review_response.canonical(response)
+        except review_response.UnexpectedTools:
             self.response_reason = 'unexpected_tools'
-            raise connection.ProbeError('unlisted tool call rejected')
-        return response
-
-
-def unlisted_tools(raw):
-    """True unless every requested tool is an output tool. Malformed JSON is left
-    to the inherited validation, which rejects it before the CLI sees it."""
-    try:
-        data = json.loads(raw)
-    except (ValueError, UnicodeError):
-        return False
-    try:
-        for choice in data['choices']:
-            message = choice['message']
-            if message.get('function_call') or any(
-                    call['function']['name'] not in REVIEW_TOOLS
-                    for call in message.get('tool_calls') or []):
-                return True
-    except Exception:
-        # Wrong shape: inherited validation rejects it unless it carries tool calls.
-        return b'tool_calls' in raw or b'function_call' in raw
-    return False
+        except Exception:
+            self.response_reason = getattr(self, 'response_reason', None) or 'malformed_response'
+        self.halted = True
+        raise connection.ProbeError('provider reply rejected')
 
 
 def git(repo, *args):
@@ -578,6 +563,7 @@ def main():
     def require_current():
         review_admission.require_eligible(
             api('GET', '/repos/' + repository + '/pulls/' + str(number)), repository, base, head)
+        review_admission.require_base_tip(api, repository, base)
 
     output = Path(os.environ['RUNNER_TEMP']) / 'dual-review-results'
     output.mkdir(mode=0o700, exist_ok=False)
@@ -595,11 +581,13 @@ def main():
         report.update(binding)
         require_guidance_fits(diff, snapshots)
         require_current()
-        review_admission.require_daily_budget(api, repository, datetime.now(timezone.utc))
+        day = datetime.now(timezone.utc).strftime('%Y-%m-%d')
+        review_admission.require_daily_budget(api, repository, day)
         # Eligibility comes first; an attempted reservation may have persisted
         # even if its response is lost. Never continue or replay on failure.
         report['status'] = 'RESERVATION_FAILED_OR_UNKNOWN'
         check_id = reserve(repository, base, head)
+        review_admission.claim_slot(api, repository, day, base + ':' + head)
         report['status'] = 'INCOMPLETE'
         for lane in ('alibaba', 'cloudflare'):
             try:
@@ -607,13 +595,14 @@ def main():
             except Exception:
                 report['lanes'][lane] = {'status': 'NOT_STARTED', **binding}
                 continue  # Never spend on a pull request that moved or cannot be re-read.
-            deadline = time.monotonic() + LANE_SECONDS[lane]
+            end = time.monotonic() + LANE_SECONDS[lane]
             report['lanes'][lane] = {'status': 'OUTCOME_UNKNOWN', **binding}
             (output / 'receipt.json').write_text(json.dumps(report))
             try:
-                result = (alibaba(Path(os.environ['OCR_BINARY']), snapshots,
-                                  attempt_deadline=deadline) if lane == 'alibaba'
-                          else cloudflare(diff, snapshots, attempt_deadline=deadline))
+                result = supervise(lane, lambda: (
+                    alibaba(Path(os.environ['OCR_BINARY']), snapshots,
+                            attempt_deadline=end - LANE_GRACE) if lane == 'alibaba'
+                    else cloudflare(diff, snapshots, attempt_deadline=end - LANE_GRACE)), end)
                 report['lanes'][lane] = {**binding, **result, 'status': 'completed',
                     'scope': 'diff-only', 'reviewer_id': lane + '-source-review'}
             except LaneError as exc:
@@ -626,8 +615,11 @@ def main():
         completed = all(r['status'] == 'completed' for r in report['lanes'].values())
         count = sum(len(r.get('findings', [])) for r in report['lanes'].values())
         gaps = sum(len(r.get('unresolved', [])) for r in report['lanes'].values())
-        current = api('GET', '/repos/' + repository + '/pulls/' + str(number))
-        stale = current['head']['sha'] != head or current['base']['sha'] != base
+        try:
+            require_current()
+            stale = False
+        except Exception:
+            stale = True  # Moved, closed, retargeted or unreadable: never a success.
         report['status'] = 'STALE' if stale else 'BOTH_RECORDED_NOT_ACCEPTED' if completed else 'INCOMPLETE'
         conclusion = 'failure' if stale or not completed else 'action_required' if count or gaps else 'success'
         api('PATCH', '/repos/' + repository + '/check-runs/' + str(check_id), {

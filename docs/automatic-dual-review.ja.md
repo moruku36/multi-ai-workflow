@@ -58,17 +58,21 @@
 
 1イベントにつきAlibabaは失敗込み最大8HTTP、1要求64KiB・出力2,048tokens、
 Cloudflareは最大1HTTP、1要求192KiB・完了16,384tokens（推論分を含む）です。
-socket timeoutはMiMo 30秒・Terra 180秒、laneごとの絶対期限は170秒・180秒、
-Alibaba process 150秒、job全体8分。上流への自動再試行・redirect追従はありません。
+socket timeoutはMiMo 30秒・Terra 180秒、Alibaba process 150秒、job全体8分。
+各laneは自分のprovider keyだけを持つworkerで動き、MiMo 175秒・Terra 185秒で子processごと
+強制終了します。終了時に送信済みの要求は課金され得ます。上流への自動再試行・redirect追従はありません。
 セキュリティ側の要求サイズは予約前に確認します。予約はUTCの1日あたり最大6件で、
-このリポジトリのrunとCheckから数え、完全に数えられなければ停止します。
+mainの固定commit上のCheckを台帳とし、完全に列挙できなければ停止します。Checksの書込み権限を持つ主体は
+台帳を変更できるため、事故と外部者への防護であり、リポジトリの書込み権限者への防護ではありません。
 ドル建ての強制上限はありません。有効化は継続課金の開始です。
 金額上限はprovider側でも設定してください。停止はDUAL_REVIEW_ENABLED=falseです。
 
 モデル呼出し前にcheck-runで実行予約し、repository単位のconcurrencyで直列化。
 同じbase-tip/headは失敗を含め自動再実行しません。workflowのrerunでは課金しません。
-予約は呼出し前に読み直して照合します。PRは予約前と各laneの前に再取得し、移動・close済みなら
-未送信のlaneを`NOT_STARTED`にします。この保証はGitHubがCheckを保持・列挙する期間に限ります。
+予約は呼出し前に読み直して照合します。PRは予約前と各laneの前に再取得し、移動・close済み、
+またはmainより古ければ、未送信のlaneを`NOT_STARTED`にします。いずれもその時点の読取りであり、
+最後の読取り後の変更は終了時に検出して`STALE`とします。mainより古いPRは課金前に止まるため、
+先に更新してください。再実行防止の保証は、GitHubがCheckを保持・列挙する期間に限ります。
 予約応答喪失・中断・結果不明は人による照合が必要です。予約を消して再試行しないでください。
 新しいhead/baseは別の課金対象です。GitHubのconcurrency仕様により連続更新時の
 pending jobが置き換わる場合があるため、全ての瞬間的commitではなく最新headが対象です。

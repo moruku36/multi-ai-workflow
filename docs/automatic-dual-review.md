@@ -65,11 +65,14 @@ local uncommitted edits are not covered. No schedules, push trigger or auto-merg
 Per eligible event: Alibaba at most 8 HTTP attempts (including failures), 64 KiB
 request body, 2,048 output tokens/request; Cloudflare at most 1 HTTP attempt,
 192 KiB request body, 16,384 completion tokens including reasoning. Socket timeouts
-are 30s (MiMo) and 180s (Terra); absolute deadlines are 170s and 180s per lane, the
-Alibaba process 150s, the entire job 8min. No upstream retries or redirect following.
-The security request size is checked before reserving. At most 6 reservations are
-made per UTC day, counted from this repository's runs and Checks; an incomplete count
-stops the run. There is NO enforced dollar cap. Repository
+are 30s (MiMo) and 180s (Terra), the Alibaba process 150s, the entire job 8min. Each
+lane runs in a worker holding only its own provider key, killed with its children after
+175s (MiMo) or 185s (Terra). A request already sent when a worker dies may still be billed.
+No upstream retries or redirect following. The security request size is checked before
+reserving. At most 6 reservations are made per UTC day, in a ledger of Checks on a fixed
+commit of main; an incomplete listing stops the run. Principals with Checks write access
+could alter that ledger, so it is a guard against accidents and outsiders, not against
+repository writers. There is NO enforced dollar cap. Repository
 activation explicitly enables recurring paid calls; use provider billing limits
 for a monetary ceiling. Stop activation by setting DUAL_REVIEW_ENABLED=false.
 
@@ -77,8 +80,10 @@ A durable check-run reservation precedes any model call. The repository-wide
 concurrency group serializes reservations. Same base-tip/head is never
 automatically replayed, even after partial failure. Workflow reruns never spend, and
 the marker is read back before any call. The PR is read again before reserving and
-before each lane; if it moved or closed, unsent lanes are `NOT_STARTED`. The guarantee
-lasts as long as GitHub retains the Check and lists it. A lost
+before each lane; if it moved, closed or fell behind main, unsent lanes are `NOT_STARTED`.
+These are point-in-time reads: a change after the last one is found only at the end, and
+the result is `STALE`. A PR behind main stops before spending; update it first. The
+no-replay guarantee lasts as long as GitHub retains the Check and lists it. A lost
 reservation response, interruption or unknown model result requires manual
 reconciliation; do not erase the marker or blindly rerun. New head/base pairs
 are new billable reviews. GitHub may coalesce pending concurrency jobs during

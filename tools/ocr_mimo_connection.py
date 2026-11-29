@@ -195,10 +195,11 @@ class Relay:
         conn = http.client.HTTPSConnection(self.host, timeout=self.timeout)
         limit = _Deadline(conn, self.attempt_deadline)
         try:
+            conn.connect()
+            limit.hold()  # Nothing is sent if connecting outlasted the deadline.
             conn.request("POST", "/v1/chat/completions", body, {
                 "Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
             })
-            limit.hold()
             response = conn.getresponse()
             self.http_status = response.status
             if response.status != 200:

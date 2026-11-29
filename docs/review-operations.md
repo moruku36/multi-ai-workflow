@@ -97,8 +97,12 @@ and neither is an enforced monetary cap.
 
 ### Open findings that block activation
 
-Post-merge review of `73cd252..686c746` by OpenAI Codex (`gpt-6.2-sol`), 2026-11-30. Its findings on the
-automatic review (AR-1 to AR-5, DOC-1) are fixed in source. These are not, and the hub and gate stay off:
+Post-merge review of `73cd252..686c746` by OpenAI Codex (`gpt-6.2-sol`), 2026-11-30, and its re-check of
+`9492908`, which found the first fix incomplete. The automatic-review findings (AR-1 to AR-5, RECHECK-1 to
+RECHECK-6) are addressed in source, with the limits stated in the
+[automatic review guide](automatic-dual-review.md#resource-and-retry-limits); nothing is accepted live.
+One claim in RECHECK-1 did not match this repository: its `pull_request_target` runs report the PR head as
+`head_sha`. The findings below are not fixed, and the hub and gate stay off:
 
 - **GATE-1 (blocking):** App ID and Check name do not prove which CI ran; a PR-controlled workflow can
   publish the same name through the same App.

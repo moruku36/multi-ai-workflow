@@ -40,22 +40,34 @@ def offline():
         h.digest = enter(patch.object(auto.hashlib, 'sha256'))
         h.digest.return_value.hexdigest.return_value = BINDING['diff_sha256']
         # Successive live PR reads; the last one repeats.
-        h.pr, h.event, h.live, h.used = pr, json.loads(json.dumps(event)), [pr], 0
+        h.pr, h.event, h.live = pr, json.loads(json.dumps(event)), [pr]
+        h.tip, h.suites, h.ledger, h.ends = BASE, 5, [], {}
+
+        def inline(lane, run, end):  # Real forked workers have their own cases.
+            h.ends[lane] = end
+            return run()
+
+        enter(patch.object(auto, 'supervise', inline))
 
         def api(method, path, payload=None):
             if method == 'PATCH':
                 return {}
             if method == 'POST':
-                h.posted = {**payload, 'id': 7, 'app': {'slug': 'github-actions'}}
+                row = {**payload, 'id': 7, 'app': {'slug': 'github-actions'}}
+                if payload['name'].startswith('dual-review-budget-'):
+                    h.ledger.append({**row, 'id': 1000})
+                    return {'id': 1000}
+                h.posted = row
                 return {'id': 7}
+            if path.endswith('/git/ref/heads/main'):
+                return {'ref': 'refs/heads/main', 'object': {'sha': h.tip}}
+            if '/check-suites' in path:
+                return {'total_count': h.suites}
             if path.endswith('/pulls/1'):
                 return h.live.pop(0) if len(h.live) > 1 else h.live[0]
             if path.endswith('/check-runs/7'):
                 return h.posted
-            if '/actions/' in path:
-                return {'total_count': 1, 'workflow_runs': [
-                    {'head_sha': HEAD, 'conclusion': None}]}
-            rows = [{'external_id': 'other', 'started_at': '2999-01-01T00:00:00Z'}] * h.used
+            rows = [] if 'check_name=dual-review-receipt' in path else h.ledger
             return {'total_count': len(rows), 'check_runs': rows}
 
         h.api = enter(patch.object(auto, 'api', side_effect=api))
@@ -112,9 +124,10 @@ class ReviewPreflight(unittest.TestCase):
             self.assertEqual(h.git.call_args_list[0],
                              call(auto.ROOT, 'fetch', '--no-tags', 'origin', BASE, HEAD))
             h.digest.assert_called_once_with(DIFF)
-            # PR, runs, receipts, lookup, POST, readback, PR per lane, final PR, PATCH.
-            self.assertEqual(h.api.call_count, 10)
-            reservation = h.api.call_args_list[4].args
+            posts = [c.args for c in h.api.call_args_list if c.args[0] == 'POST']
+            self.assertEqual([p[2]['name'].rsplit('-', 3)[0] for p in posts][1], 'dual-review-budget')
+            self.assertEqual((len(posts), len(h.ledger)), (2, 1))
+            reservation = posts[0]
             self.assertEqual(reservation[:2], ('POST', '/repos/example/repo/check-runs'))
             self.assertEqual(reservation[2]['external_id'], BASE + ':' + HEAD)
             self.assertEqual(reservation[2]['head_sha'], HEAD)

@@ -4,14 +4,10 @@ Every check fails closed. Nothing here reads policy, labels or text from a PR.
 """
 from __future__ import annotations
 
-from datetime import timedelta
-import re
-
 MAX_RESERVATIONS_PER_UTC_DAY = 6  # Same bound as the central hub.
 RECEIPT = 'dual-review-receipt'
-WORKFLOW = 'automatic-dual-review.yml'
-SHA = re.compile(r'[0-9a-f]{40}\Z')
-STARTED = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z')
+LEDGER = 'dual-review-budget-'
+LEDGER_COMMIT = 'f715e63bc2a76a02984c171d87d0b3bc94931676'  # On main; never changes.
 
 
 def require(condition, reason):
@@ -20,7 +16,7 @@ def require(condition, reason):
 
 
 def require_first_attempt(environ):
-    """A rerun keeps its old creation date, so the daily count could not see it."""
+    """A rerun replays an old event; the PR it describes may have changed since."""
     require(environ.get('GITHUB_RUN_ATTEMPT') == '1', 'reruns never spend; push or reopen')
 
 
@@ -51,30 +47,60 @@ def complete_rows(page, key):
     return rows
 
 
-def receipts(api, repository, head):
-    return complete_rows(api('GET', f'/repos/{repository}/commits/{head}/check-runs'
-                             f'?check_name={RECEIPT}&filter=all&per_page=100'), 'check_runs')
+def named_checks(api, repository, commit, name):
+    """Every Check of that name on the commit, or an error.
 
-
-def require_daily_budget(api, repository, now):
-    """Count today's reservations from GitHub's own runs and Checks, then compare.
-
-    The workflow's concurrency group serializes runs. Yesterday's runs are included
-    because one may have been queued across midnight.
+    GitHub lists Checks from a reference's newest 1,000 suites only, so a commit
+    with more could hide an older marker.
     """
-    since = (now - timedelta(days=1)).strftime('%Y-%m-%d')
-    today = now.strftime('%Y-%m-%d')
-    runs = complete_rows(api('GET', f'/repos/{repository}/actions/workflows/{WORKFLOW}/runs'
-                             f'?created=%3E%3D{since}&per_page=100'), 'workflow_runs')
-    heads = {run['head_sha'] for run in runs if run.get('conclusion') != 'skipped'}
-    require(all(type(sha) is str and SHA.match(sha) for sha in heads), 'invalid run head')
-    used = 0
-    for head in sorted(heads):
-        for row in receipts(api, repository, head):
-            started = row.get('started_at')
-            require(type(started) is str and STARTED.match(started), 'invalid receipt time')
-            used += started[:10] >= today
-    require(used < MAX_RESERVATIONS_PER_UTC_DAY, 'daily reservation budget exhausted')
+    suites = api('GET', f'/repos/{repository}/commits/{commit}/check-suites?per_page=1')
+    count = suites.get('total_count') if type(suites) is dict else None
+    require(type(count) is int and 0 <= count < 1000, 'Check history may be incomplete')
+    return complete_rows(api('GET', f'/repos/{repository}/commits/{commit}/check-runs'
+                             f'?check_name={name}&filter=all&per_page=100'), 'check_runs')
+
+
+def receipts(api, repository, head):
+    return named_checks(api, repository, head, RECEIPT)
+
+
+def require_base_tip(api, repository, base):
+    ref = api('GET', f'/repos/{repository}/git/ref/heads/main')
+    require(type(ref) is dict and ref.get('ref') == 'refs/heads/main'
+            and (ref.get('object') or {}).get('sha') == base, 'pull request is behind main')
+
+
+def slots(api, repository, day):
+    """The day's ledger: one Check per reservation on a fixed commit of main.
+
+    It does not depend on PR branches or on the runs that made the reservations.
+    """
+    return named_checks(api, repository, LEDGER_COMMIT, LEDGER + day)
+
+
+def require_daily_budget(api, repository, day):
+    require(len(slots(api, repository, day)) < MAX_RESERVATIONS_PER_UTC_DAY,
+            'daily reservation budget exhausted')
+
+
+def claim_slot(api, repository, day, identity):
+    """Write first, then count: of concurrent writers only the first six may spend."""
+    name = LEDGER + day
+    slot = api('POST', f'/repos/{repository}/check-runs', {
+        'name': name, 'head_sha': LEDGER_COMMIT, 'external_id': identity,
+        'status': 'completed', 'conclusion': 'neutral', 'output': {
+            'title': 'One automatic review reserved', 'summary': 'Ledger entry. Do not delete.'}})
+    rows = slots(api, repository, day)
+    require(all(type(row) is dict and type(row.get('id')) is int for row in rows)
+            and len({row['id'] for row in rows}) == len(rows), 'invalid ledger')
+    mine = [row for row in rows if type(slot.get('id')) is int and row['id'] == slot['id']]
+    require(len(mine) == 1 and mine[0].get('name') == name
+            and mine[0].get('head_sha') == LEDGER_COMMIT
+            and mine[0].get('external_id') == identity
+            and (mine[0].get('app') or {}).get('slug') == 'github-actions',
+            'ledger readback differs; do not spend')
+    first = sorted(row['id'] for row in rows)[:MAX_RESERVATIONS_PER_UTC_DAY]
+    require(slot['id'] in first, 'daily reservation budget exhausted')
 
 
 def require_readback(row, identity, head, check_id):
