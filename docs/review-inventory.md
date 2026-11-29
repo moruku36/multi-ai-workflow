@@ -8,6 +8,10 @@
 > authenticated enforcement, so `enforced` means *claimed* enforced and is no proof
 > that any repository is protected. Tests are written but not run.
 
+> **2026-11-30 update:** `tools/central_review_observe.py` builds this ledger from installation records and
+> a ruleset audit. The ten existing cases passed locally. There is no whole-owner reconciliation, so
+> `owner_complete` stays false. [Operations](review-operations.md)
+
 ## Purpose
 
 One ledger entry per repository, so excluded, unverified, private, fork, archived

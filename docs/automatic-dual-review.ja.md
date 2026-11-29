@@ -2,6 +2,10 @@
 
 [English](automatic-dual-review.md)
 
+> **2026-11-30更新（source、未受入）：** セキュリティ側の実行providerをOpenAI `gpt-6.1-terra`へ変更。secret `OPENAI_API_KEY`が
+> 追加で必要で、どちらかの鍵が無ければ予約前に停止します。[レビュアーの契約](review-operations.ja.md#レビュアーの契約)
+> 以下の同一provider・MiMoの記述は当時の記録です。
+
 ## 現在の状態 — 2026-11-12
 
 実装はmainへ入り、このリポジトリのPRレビューは有効化済みです。

@@ -6,6 +6,10 @@
 > 既存の中央hubを拡張する。現状で「全PRを保護済み」とは言えない。
 > この文書は新しい正本であり、過去の実行記録を上書きしない。
 
+> **2026-11-30実装状況：** P0照合、P1の`review_contracts`／`review_merge_gate`／`check_review_gate`、P2の
+> 台帳・保護監査を[source実装](review-operations.ja.md)。全ゲート無効で、T01〜T14のlive受入は0件。webhookとP3は未着手。
+> 以下の設計・照合は当時の記録として保持する。
+
 ## 1. 目的と不変条件
 
 owner管理下の既存・新規repositoryのPRに、バグレビュー、セキュリティレビュー、必要なCIを提供し、**最新head・base・方針に一致する証拠**だけを人のmerge判断へ渡す。外部upstreamの保護設定は管理できないため、貢献時の証拠提供までが境界になる。

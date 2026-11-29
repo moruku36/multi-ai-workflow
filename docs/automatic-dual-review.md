@@ -2,6 +2,10 @@
 
 [日本語](automatic-dual-review.ja.md)
 
+> **2026-11-30 update (source, not accepted):** the security lane now executes on OpenAI `gpt-6.1-terra`. It also
+> needs the `OPENAI_API_KEY` secret; if either key is missing, the run stops before reserving.
+> [Reviewer contract](review-operations.md#reviewer-contract). Same-provider and MiMo statements below are dated records.
+
 ## Current state — 2026-11-12
 
 The implementation is on main and repository PR review is activated. A

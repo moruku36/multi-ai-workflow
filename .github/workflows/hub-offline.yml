@@ -1,0 +1,34 @@
+name: Hub offline checks
+
+# Deterministic hub tests only. No secrets, provider calls or paid review.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  hub-offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out exact PR head without persisted credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Run offline hub checks
+        working-directory: tests
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          PYTHONPATH: ../tools
+        run: >-
+          python3 -B -m unittest
+          check_bounded_hub_draft check_central_hub_engine check_central_hub_readback
+          check_central_review_hub check_central_review_live_acceptance
+          check_central_review_readiness check_hub_operational check_one_shot_integration
+          check_one_shot_review_regressions check_openai_guidance check_pr57_route_repair
+          check_review_gate check_review_inventory check_review_observe
+          check_review_preflight check_review_request_compat check_review_response_reason

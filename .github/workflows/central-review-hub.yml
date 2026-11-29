@@ -2,7 +2,7 @@ name: Central review hub
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '7,37 * * * *'
   workflow_dispatch:
     inputs:
       one_shot_envelope:
@@ -57,8 +57,9 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           MIMO_API_KEY: ${{ secrets.MIMO_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OCR_BINARY: ${{ runner.temp }}/opencodereview
           CENTRAL_REVIEW_ENABLED: ${{ vars.CENTRAL_REVIEW_ENABLED }}
           CENTRAL_REVIEW_SINCE: ${{ vars.CENTRAL_REVIEW_SINCE }}
           CENTRAL_ONE_SHOT_ENVELOPE: ${{ inputs.one_shot_envelope }}
-        run: python3 tools/central_review_hub.py
+        run: python3 -B tools/central_review_hub.py

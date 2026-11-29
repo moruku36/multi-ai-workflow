@@ -2,6 +2,10 @@
 
 [English](central-one-shot.md)
 
+> **2026-11-30更新：** 起動元検証は、GitHubの不変ID subjectと`repository_id`／`repository_owner_id`へ固定し、
+> 公開鍵を証明書（`x5c`）ではなくJWKの`n`／`e`から構成します。以下の「JWKS証明書」は旧実装の記録です。
+> live OIDCは未受入のままです。[照合と理由](review-operations.ja.md#1-p0照合sourcelive証拠)
+
 ## 観測状態 — 2026-11-12
 
 | 層 | 状態 |

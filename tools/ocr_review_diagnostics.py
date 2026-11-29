@@ -1,6 +1,10 @@
 """Bounded, fixed-vocabulary failure diagnostics for the automatic dual review lanes."""
+import json
+
+from ocr_mimo_connection import MAX_RESPONSE_BYTES
 from ocr_mimo_review import MAX_CALLS
 from ocr_review_handler import WRITE_EXCEPTIONS, WRITE_PHASES
+from review_providers import model_matches
 
 # Stages identify the stopping point, not a proven provider/root cause.
 FAILURE_STAGES = {
@@ -18,7 +22,8 @@ FAILURE_STAGES = {
 USAGE_KEYS = ('prompt_tokens', 'completion_tokens', 'total_tokens')
 MAX_USAGE_TOKENS = 10**9  # Serialization bound, not a billing limit.
 RESPONSE_REASONS = frozenset((
-    'length_stop', 'model_mismatch', 'malformed_response', 'unexpected_tools'))
+    'length_stop', 'model_mismatch', 'malformed_response', 'unexpected_tools',
+    'content_filtered', 'refused'))
 # Where our own sender/relay budget stopped; never a provider or transport diagnosis.
 STOP_REASONS = frozenset((
     'attempt_cap', 'deadline', 'payload_size', 'cumulative_payload'))
@@ -68,6 +73,10 @@ def safe_diagnostics(lane, values=None):
     stop = values.get('stop_reason')
     if type(stop) is str and stop in STOP_REASONS:
         result['stop_reason'] = stop
+    # Numeric status of a rejected provider response; never its body or headers.
+    status = values.get('provider_http_status')
+    if type(status) is int and 100 <= status <= 599 and status != 200:
+        result['provider_http_status'] = status
     first, seen = values.get('first_halt_reason'), values.get('halt_observation')
     if (lane == 'alibaba' and result['relay_halted'] is True
             and type(first) is str and first in HALT_REASONS
@@ -86,8 +95,9 @@ def safe_diagnostics(lane, values=None):
 
 def relay_diagnostics(lane, stage, relay=None, cli_exit_code=None, *,
                       first_halt_reason=None, halt_observation=None):
-    reason = stop = phase = kind = None
+    reason = stop = phase = kind = status = None
     try:
+        status = getattr(relay, 'http_status', None)
         reason = getattr(relay, 'response_reason', None)
         stop = getattr(relay, 'stop_reason', None)
         detail = getattr(relay, 'response_write_detail', None)
@@ -96,7 +106,7 @@ def relay_diagnostics(lane, stage, relay=None, cli_exit_code=None, *,
     except Exception:
         pass
     return safe_diagnostics(lane, {
-        'stop_reason': stop,
+        'stop_reason': stop, 'provider_http_status': status,
         'failure_stage': stage, 'cli_exit_code': cli_exit_code,
         'http_attempts': getattr(relay, 'attempts', None),
         'completed_responses': getattr(relay, 'completed', None),
@@ -104,6 +114,49 @@ def relay_diagnostics(lane, stage, relay=None, cli_exit_code=None, *,
         'usage': getattr(relay, 'usage', None), 'response_reason': reason,
         'first_halt_reason': first_halt_reason, 'halt_observation': halt_observation,
         'response_write_phase': phase, 'response_write_exception': kind})
+
+
+def observe_response_reason(lane, relay, raw):
+    """Best-effort bounded observation only; never validate or retain raw text."""
+    try:
+        if type(raw) is not bytes or len(raw) > MAX_RESPONSE_BYTES:
+            return
+        try:
+            data = json.loads(raw)
+        except (ValueError, UnicodeError):
+            relay.response_reason = 'malformed_response'
+            return
+        reason = None
+        if type(data) is not dict or type(data.get('model')) is not str:
+            reason = 'malformed_response'
+        elif not model_matches(lane, data['model']):
+            reason = 'model_mismatch'
+        else:
+            choices = data.get('choices')
+            if type(choices) is not list or len(choices) != 1 or type(choices[0]) is not dict:
+                reason = 'malformed_response'
+            else:
+                choice = choices[0]
+                message, finish = choice.get('message'), choice.get('finish_reason')
+                if type(finish) is not str:
+                    reason = 'malformed_response'
+                elif finish == 'length':
+                    reason = 'length_stop'
+                elif finish == 'content_filter':
+                    reason = 'content_filtered'
+                elif type(message) is not dict:
+                    reason = 'malformed_response'
+                elif message.get('refusal'):
+                    reason = 'refused'
+                elif lane == 'cloudflare' and message.get('tool_calls'):
+                    reason = 'unexpected_tools'
+                elif not message.get('tool_calls') and (
+                        type(message.get('content')) is not str or not message['content'].strip()):
+                    reason = 'malformed_response'
+        if reason is not None:
+            relay.response_reason = reason
+    except Exception:
+        pass  # Diagnostics must never replace the original result/failure.
 
 
 class LaneError(ValueError):

@@ -2,6 +2,14 @@
 
 [English](CHANGELOG.md) | [日本語](CHANGELOG.ja.md)
 
+## 2026-11-30
+
+- Switched the central hub launcher to the engine qualified in #71 and removed the duplicate implementation. All gates stay off.
+- Fixed conditions that always blocked real runs: the immutable-ID OIDC subject, JWKS keys without `x5c`, and one PR behind its base stopping the whole run.
+- Added the contracts module, shadow aggregate gate (P1), unpaid coverage ledger and protection audit (part of P2), and offline CI. Webhook ingress and the fix handoff are not implemented.
+- Moved the security lane to OpenAI `gpt-6.1-terra`, with per-PR builder declaration and at least one independent reviewer.
+- Added [operations and the verification record](docs/review-operations.md). No paid call, GitHub write, activation, merge or protection change.
+
 ## 2026-11-08
 
 - Simplified the bilingual README to the high-level role map, logical architecture and navigation.

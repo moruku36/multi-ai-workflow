@@ -4,6 +4,10 @@
 
 **Documentation only; implementation planned from 2026-11-18 JST. Nothing is activated.** The Japanese specification is normative; this companion provides navigation.
 
+> **Implementation status, 2026-11-30:** P0 reconciliation, the P1 `review_contracts` / `review_merge_gate` /
+> `check_review_gate`, and the P2 ledger and protection audit are [in source](review-operations.md). All gates are
+> off and none of T01–T14 is accepted live. Webhook ingress and P3 are not started. The text below is kept as dated.
+
 ## Current truth
 
 Baseline: `main` at `3be4c4739b046ad7e52642d98aff11c6fc8d664f`, including PR56 repair `1695df06`. Extend existing polling, reservations and signed one-target authorization. Checked-in recurring gates are false; current runtime variables, installation permissions, account/plan and protections are UNKNOWN. Historical real reviews were incomplete; old-base runs do not accept the correction. Reconcile conflicting mock records in P0; do not combine or replay them.

@@ -1,0 +1,204 @@
+"""Pure review data contracts: policy, identity, manifest and Check mapping.
+
+No network, credentials or provider import. Design: docs/global-review-design.ja.md
+sections 4 and 5. Unknown values stay unknown; nothing here grants merge authority.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+ROOT = Path(__file__).resolve().parents[1]
+OWNER = "moruku36"
+GATE = "global-review/merge-gate"
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+NAME = re.compile(re.escape(OWNER) + r"/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\Z")
+
+# Internal state -> (Check status, conclusion). neutral/skipped never appear:
+# GitHub may treat either one as a satisfied required check.
+CHECK_STATES = {
+    "pending": ("queued", None),
+    "running": ("in_progress", None),
+    "pass": ("completed", "success"),
+    "findings": ("completed", "action_required"),
+    "manual_required": ("completed", "action_required"),
+    "error": ("completed", "failure"),
+    "stale": ("completed", "failure"),
+    "closed": ("completed", "cancelled"),
+}
+
+
+class ContractError(ValueError):
+    """Deliberately carries no input text."""
+
+
+def require(ok):
+    if not ok:
+        raise ContractError()
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=True,
+                      separators=(",", ":"), allow_nan=False).encode("ascii")
+
+
+def digest(value):
+    return "sha256:" + hashlib.sha256(canonical(value)).hexdigest()
+
+
+def positive(value):
+    require(type(value) is int and value > 0)
+    return value
+
+
+def validate_policy(policy):
+    require(type(policy) is dict and set(policy) == {
+        "schema_version", "gate_mode", "repositories"})
+    require(type(policy["schema_version"]) is int and policy["schema_version"] == 1)
+    require(policy["gate_mode"] in ("off", "shadow"))
+    rows = policy["repositories"]
+    require(type(rows) is list and len(rows) <= 250)
+    names, ids = set(), set()
+    for row in rows:
+        require(type(row) is dict and set(row) == {
+            "full_name", "repository_id", "minimum_reviewer_providers",
+            "minimum_independent_reviewers", "required_checks",
+            "accepted_controller_revisions"})
+        require(type(row["full_name"]) is str and NAME.fullmatch(row["full_name"]))
+        require(row["full_name"].lower() not in names and positive(row["repository_id"]) not in ids)
+        names.add(row["full_name"].lower())
+        ids.add(row["repository_id"])
+        for key in ("minimum_reviewer_providers", "minimum_independent_reviewers"):
+            require(type(row[key]) is int and 1 <= row[key] <= 2)
+        checks = row["required_checks"]
+        require(type(checks) is list and len(checks) <= 20)
+        seen = set()
+        for check in checks:
+            require(type(check) is dict and set(check) == {"name", "app_id"})
+            name = check["name"]
+            require(type(name) is str and 0 < len(name) <= 200 and name.isprintable()
+                    and name != GATE and name not in seen)
+            seen.add(name)
+            positive(check["app_id"])
+        revisions = row["accepted_controller_revisions"]
+        require(type(revisions) is list and len(revisions) <= 20
+                and all(type(r) is str and SHA.fullmatch(r) for r in revisions))
+    return policy
+
+
+def load_policy():
+    # Trusted checkout only: no alternate path, environment path or symlink.
+    path = ROOT / "config" / "review-policy.json"
+    require(not path.parent.is_symlink() and not path.is_symlink())
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_size <= 65536)
+        raw = stream.read(65537)
+    require(len(raw) <= 65536)
+
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            require(key not in result)
+            result[key] = value
+        return result
+
+    return validate_policy(json.loads(raw, object_pairs_hook=pairs,
+                                      parse_constant=lambda _value: require(False)))
+
+
+def enrolled(policy, full_name):
+    for row in policy["repositories"] if policy else ():
+        if row["full_name"].lower() == full_name.lower():
+            return row
+    return None
+
+
+def policy_digest(policy, full_name):
+    """Digest of the rules a receipt was produced under, or None if not enrolled.
+
+    gate_mode and the reviewed controller allow-list are operational: changing
+    them alone must not invalidate recorded evidence.
+    """
+    row = enrolled(policy, full_name)
+    if row is None:
+        return None
+    return digest({"schema_version": policy["schema_version"],
+                   "rules": {key: value for key, value in row.items()
+                             if key != "accepted_controller_revisions"}})
+
+
+def blob(text):
+    if text is None:
+        return None, 0
+    raw = text.encode("utf-8")
+    header = b"blob %d" % len(raw) + bytes(1)
+    return hashlib.sha1(header + raw).hexdigest(), len(raw)
+
+
+def source_manifest(snapshots):
+    """Every path with its before/after Git blob OID and size, plus one digest.
+
+    Input is the all-or-nothing result of automatic_dual_review.collect(), which
+    already rejects any mode other than 100644. Renames stay delete + add.
+    """
+    require(type(snapshots) is dict and snapshots)
+    entries = []
+    for path in sorted(snapshots):
+        before, after = snapshots[path]
+        require(before is not None or after is not None)
+        (old, old_size), (new, new_size) = blob(before), blob(after)
+        entries.append({"path": path, "mode": "100644",
+                        "status": "added" if old is None else
+                                  "deleted" if new is None else "modified",
+                        "before_oid": old, "after_oid": new,
+                        "before_bytes": old_size, "after_bytes": new_size})
+    return {"entries": entries, "digest": digest(entries)}
+
+
+def job_identity(*, installation_id, repository_id, pr_number, head_sha, base_sha,
+                 merge_base_sha, policy_digest, controller_sha, engines,
+                 source_manifest_digest):
+    """Design section 5 projection. Transport and display metadata stay out."""
+    for value in (installation_id, repository_id, pr_number):
+        positive(value)
+    for value in (head_sha, base_sha, merge_base_sha, controller_sha):
+        require(type(value) is str and SHA.fullmatch(value))
+    for value in (policy_digest, source_manifest_digest):
+        require(type(value) is str and DIGEST.fullmatch(value))
+    require(type(engines) is dict and set(engines) == {"bug", "security"}
+            and all(type(v) is str and 0 < len(v) <= 200 for v in engines.values()))
+    identity = {"schema_version": 2, "installation_id": installation_id,
+                "repository_id": repository_id, "pr_number": pr_number,
+                "head_sha": head_sha, "base_sha": base_sha,
+                "merge_base_sha": merge_base_sha, "policy_digest": policy_digest,
+                "controller_sha": controller_sha, "engines": engines,
+                "source_manifest_digest": source_manifest_digest}
+    return identity, digest(identity)
+
+
+def pr_coverage(pr, *, full_name, default_branch, since):
+    """(class, reason) for one open PR. Nothing is dropped from the denominator."""
+    if pr.get("draft") is not False:
+        return "deferred", "draft"
+    base, head = pr.get("base"), pr.get("head")
+    if type(base) is not dict or type(head) is not dict:
+        return "manual_required", "invalid_record"
+    head_repo = head.get("repo")
+    if type(head_repo) is not dict:
+        return "manual_required", "head_repository_missing"
+    if head_repo.get("full_name") != full_name or head_repo.get("fork") is not False:
+        return "manual_required", "fork_head"
+    if base.get("ref") != default_branch:
+        return "manual_required", "non_default_base"
+    if since is None:
+        return "deferred", "cutoff_unset"
+    if type(pr.get("updated_at")) is not str or pr["updated_at"] <= since:
+        return "manual_required", "before_cutoff"
+    return "candidate", "eligible"

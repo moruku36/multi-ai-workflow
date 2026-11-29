@@ -1,0 +1,49 @@
+"""Fixed reviewer contract: which provider and model executes each lane.
+
+Trusted source only; no environment, PR or policy input can change it. A lane
+never falls back to the other provider: that would silently undo the separation.
+"""
+from __future__ import annotations
+
+import re
+
+REVIEWERS = {
+    "alibaba": {"provider": "xiaomi", "model": "mimo-v2.6-pro", "key": "MIMO_API_KEY"},
+    "cloudflare": {"provider": "openai", "model": "gpt-6.1-terra", "key": "OPENAI_API_KEY"},
+}
+# A receipt records reviewers only. Builders are declared per PR, at the gate.
+INDEPENDENCE = "NOT_VERIFIED_BUILDER_NOT_CHECKED"
+# 'human' and 'automation' share no provider with any reviewer.
+BUILDERS = frozenset(("anthropic", "google", "openai", "xiaomi", "human", "automation"))
+BUILDER_LABEL = "builder:"
+
+
+def model_matches(lane, name):
+    """Exact configured model, or a dated snapshot of exactly that model."""
+    model = REVIEWERS[lane]["model"]
+    return type(name) is str and (name == model or (
+        lane == "cloudflare"
+        and re.fullmatch(re.escape(model) + r"-[0-9]{4}-[0-9]{2}-[0-9]{2}", name) is not None))
+
+
+def reviewer(lane, observed):
+    """Receipt fields for a completed lane, from the provider's reported model."""
+    if not model_matches(lane, observed):
+        raise ValueError("unexpected reviewer model")
+    return {"reviewer_provider": REVIEWERS[lane]["provider"], "reviewer_model": observed}
+
+
+def keys_present(environ):
+    values = [environ.get(row["key"], "") for row in REVIEWERS.values()]
+    return all(0 < len(v) <= 4096 and all(33 <= ord(c) <= 126 for c in v) for v in values)
+
+
+def declared_builders(pr):
+    """Providers declared by 'builder:<provider>' labels, or None if undeclared/invalid."""
+    labels = pr.get("labels")
+    if type(labels) is not list or not all(
+            type(row) is dict and type(row.get("name")) is str for row in labels):
+        return None
+    found = {row["name"][len(BUILDER_LABEL):] for row in labels
+             if row["name"].startswith(BUILDER_LABEL)}
+    return sorted(found) if found and found <= BUILDERS else None

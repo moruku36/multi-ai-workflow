@@ -6,14 +6,16 @@ Practical architecture, source-only PR review tools and configuration templates 
 
 > **Next development entry point: [Global PR review — detailed design](docs/global-review-design.md)**
 > Japanese engineering specification: [全リポジトリPR品質ゲート](docs/global-review-design.ja.md).
-> Implementation is planned from **2026-11-18 JST**. This documentation does not activate anything.
+> Implementation was planned from **2026-11-18 JST**. This documentation does not activate anything.
+>
+> **2026-11-30:** P0 reconciliation, the P1 aggregate gate and the P2 ledger/protection audit are in source (all gates off, no real workflow accepted). [Operations and activation order](docs/review-operations.md)
 
 ## What exists / what is next
 
 | Area | Current source and evidence | Next step |
 |---|---|---|
-| PR review | Alibaba OpenCodeReview and Cloudflare-guided lanes use Xiaomi MiMo `mimo-v2.6-pro`. Historical smoke success is not current quality acceptance; later reviews were incomplete. | Accept both full lanes at a fresh immutable revision. Same-provider lanes are not provider-independent approval. |
-| Central hub | Polling controller, reservations and signed one-target source exist. Checked-in recurring config gates are false; current live settings are unknown. | Extend the hub with coverage inventory, proposed webhook ingress and latest-identity CI aggregation. |
+| PR review | The bug lane (Alibaba OpenCodeReview) uses Xiaomi `mimo-v2.6-pro`; from the 2026-11-30 source the security lane (Cloudflare-guided) uses OpenAI `gpt-6.1-terra` (not accepted live). Historical smoke success is not current quality acceptance; later reviews were incomplete. | Accept both full lanes at a fresh immutable revision. At least one reviewer provider must differ from the builder. |
+| Central hub | Polling controller, reservations, signed one-target, unpaid coverage/protection ledger and shadow aggregate gate source exist. Checked-in recurring config gates are false; runtime variables are unset (2026-11-30). | Accept on real workflows [in order](docs/review-operations.md#4-activation-order-owner-actions). Webhook ingress is not implemented. |
 | Merge protection / repairs | Human merge policy exists; all-repository enforcement and bounded repair automation are not accepted as live. | One-repository no-write gate first; repository enrollment/protection next; human-approved fixes before automation. |
 
 Source baseline, historical discrepancies and outstanding acceptance are in the [reconciliation matrix](docs/global-review-design.ja.md#2-現状の照合sourceとliveを分ける). Neither an App installation nor a green lane alone proves every PR is protected.

@@ -16,6 +16,11 @@ import tempfile
 import time
 from urllib.parse import quote
 
+if __package__:
+    from .review_providers import REVIEWERS, reviewer
+else:
+    from review_providers import REVIEWERS, reviewer
+
 
 ROOT = Path(__file__).resolve().parents[1]
 HUB = "moruku36/multi-ai-workflow"
@@ -194,6 +199,31 @@ def eligible_pr(pr, repository, default, since):
     return True
 
 
+def open_pulls(api, repository, limits):
+    # List endpoints lack total_count. A full last page is uncertain and
+    # blocked even when it could mean exactly the configured maximum.
+    maximum = limits["pull_requests_per_repository"]
+    size, rows = min(50, maximum), []
+    for page in range(1, (maximum + size - 1) // size + 1):
+        batch, more = api("GET", f"/repos/{repository}/pulls?state=open&sort=updated"
+                          f"&direction=asc&per_page={size}&page={page}")
+        require(isinstance(batch, list) and len(batch) <= size
+                and len(rows) + len(batch) <= maximum)
+        rows.extend(batch)
+        if len(batch) < size and not more:
+            break
+        require(more and len(batch) == size and len(rows) < maximum)
+    else:
+        raise Blocked()
+    numbers = set()
+    for pr in rows:
+        require(isinstance(pr, dict))
+        number = positive(pr.get("number"))
+        require(number not in numbers)
+        numbers.add(number)
+    return rows
+
+
 def discover(api, limits, since):
     repos = pages(api, "/installation/repositories?", "repositories",
                   limits["installation_repositories"])
@@ -203,44 +233,34 @@ def discover(api, limits, since):
         if eligible is None:
             continue
         repository, default = eligible
-        # List endpoints lack total_count. A full last page is uncertain and
-        # blocked even when it could mean exactly the configured maximum.
-        maximum = limits["pull_requests_per_repository"]
-        size, rows = min(50, maximum), []
-        for page in range(1, (maximum + size - 1) // size + 1):
-            batch, more = api("GET", f"/repos/{repository}/pulls?state=open&sort=updated"
-                              f"&direction=asc&per_page={size}&page={page}")
-            require(isinstance(batch, list) and len(batch) <= size
-                    and len(rows) + len(batch) <= maximum)
-            rows.extend(batch)
-            if len(batch) < size and not more:
-                break
-            require(more and len(batch) == size and len(rows) < maximum)
-        else:
-            raise Blocked()
-        numbers = set()
-        for pr in rows:
-            require(isinstance(pr, dict))
-            number = positive(pr.get("number"))
-            require(number not in numbers)
-            numbers.add(number)
+        for pr in open_pulls(api, repository, limits):
             if eligible_pr(pr, repository, default, since):
-                candidates.append((utc(pr["updated_at"]), repository, number,
+                candidates.append((utc(pr["updated_at"]), repository, pr["number"],
                                    pr["base"]["sha"], pr["head"]["sha"]))
     # Finish ALL bounded discovery before any reservation or paid lane.
     return sorted(candidates)
 
 
 def current(api, repository, number, since):
+    """Current (base tip, head), or None once GitHub definitively says otherwise.
+
+    GitHub keeps the recorded pull base SHA when the base branch moves on. Such a
+    PR, or one closed/drafted/retargeted meanwhile, is not current: the caller
+    skips or finalizes it. Failed and malformed reads still raise, stopping the run.
+    """
     repo = object_api(api, "GET", f"/repos/{repository}")
     eligible = eligible_repo(repo)
-    require(eligible is not None and eligible[0] == repository)
+    if eligible is None or eligible[0] != repository:
+        return None
     default = eligible[1]
     pr = object_api(api, "GET", f"/repos/{repository}/pulls/{number}")
-    require(pr.get("number") == number and eligible_pr(pr, repository, default, since))
+    require(pr.get("number") == number)
+    if not eligible_pr(pr, repository, default, since):
+        return None
     branch = object_api(api, "GET", f"/repos/{repository}/branches/{quote(default, safe='')}")
     tip = sha(branch["commit"]["sha"])
-    require(pr["base"]["sha"] == tip)
+    if pr["base"]["sha"] != tip:
+        return None
     return tip, sha(pr["head"]["sha"])
 
 
@@ -376,8 +396,8 @@ def lane_metadata(auto, lane, result):
         usage = [usage] if isinstance(usage, dict) else usage
         require(len(usage) <= 8 and all(isinstance(item, dict) for item in usage))
         clean_usage = auto.safe_usage(usage, 8 if lane == "alibaba" else 1)
-    record = {"status": "completed", "reviewer_provider": "xiaomi",
-              "reviewer_model": auto.connection.MODEL, "reviewer_id": lane + "-source-review",
+    identity = reviewer(lane, result.get("reviewer_model"))
+    record = {"status": "completed", **identity, "reviewer_id": lane + "-source-review",
               "scope": "diff-only", "http_attempts": attempts, "usage": clean_usage,
               "finding_count": len(findings), "gap_count": len(gaps),
               "findings_preview": previews, "findings_omitted": max(0, len(findings) - 10),
@@ -472,9 +492,10 @@ def preflight(auto):
     require(os.name == "posix" and "fork" in multiprocessing.get_all_start_methods())
     require(os.environ.get("GITHUB_REPOSITORY") == HUB)
     require(Path(auto.__file__).resolve() == ROOT / "tools/automatic_dual_review.py")
-    require(auto.connection.MODEL == "mimo-v2.6-pro")
+    require(auto.connection.MODEL == REVIEWERS["alibaba"]["model"])
     token("GH_TOKEN")
-    token("MIMO_API_KEY")
+    for row in REVIEWERS.values():
+        token(row["key"])
     auto.dual_review.verify_skill()
     for name in ("config.json", "rule.json"):
         require(not os.path.lexists(Path.home() / ".opencodereview" / name))

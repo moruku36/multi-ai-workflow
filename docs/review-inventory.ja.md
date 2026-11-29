@@ -7,6 +7,10 @@
 > facts・owner情報・信頼フラグは呼出し側の申告で認証された強制ではないため、`enforced`は
 > 「強制済みと申告」の意味であり、保護済みの証拠ではありません。テストは未実行です。
 
+> **2026-11-30更新：** `tools/central_review_observe.py`がinstallationの記録とruleset監査からこの台帳を構成します。
+> 既存10ケースはローカルで成功。owner全体の突合せは無いため`owner_complete`はfalseのままです。
+> [運用手順](review-operations.ja.md)
+
 ## 目的
 
 リポジトリごとに台帳エントリを1件残し、対象外・未確認・非公開・fork・archived・他ownerも
