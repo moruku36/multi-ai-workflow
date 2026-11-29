@@ -2,6 +2,11 @@
 
 [日本語](central-one-shot.ja.md)
 
+> **2026-11-30 update:** launcher provenance pins GitHub's immutable-ID subject plus `repository_id` and
+> `repository_owner_id`, and builds the public key from the JWK `n`/`e` instead of a certificate (`x5c`).
+> "JWKS certificate" below records the earlier implementation. Live OIDC is still not accepted.
+> [Reconciliation](review-operations.md#1-p0-reconciliation-source-live-and-evidence)
+
 ## Observed state — 2026-11-12
 
 | Layer | State |

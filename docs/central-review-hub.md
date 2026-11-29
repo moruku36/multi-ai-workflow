@@ -2,6 +2,13 @@
 
 [日本語](central-review-hub.ja.md)
 
+> **2026-11-30 update:** the launcher uses the qualified engine, with corrected launcher provenance,
+> base-move and time-budget behavior. See [operations](review-operations.md) for current state and the
+> activation order; the text below records each dated stage. Changes: a PR that is behind its base,
+> closed or drafted is counted as `deferred` and not reserved. If the head moves between lanes, the
+> receipt is finalized `STALE_OR_UNVERIFIABLE`, unsent lanes become `NOT_STARTED`, and the next candidate
+> proceeds. A second target is not reserved without time to finish it. API failures still stop the run.
+
 The [2026-11-12 bounded source-only draft](bounded-hub-draft.md) adds fail-closed
 one-shot preparation; it does not enable recurring execution or live paid authority.
 

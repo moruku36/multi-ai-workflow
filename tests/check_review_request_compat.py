@@ -13,11 +13,11 @@ import automatic_dual_review as a
 
 
 @contextmanager
-def offline(finish='stop'):
-    raw = json.dumps({'model': a.connection.MODEL, 'choices': [{
+def offline(finish='stop', model='gpt-6.1-terra'):
+    raw = json.dumps({'model': model, 'choices': [{
         'finish_reason': finish, 'message': {
             'content': '{"findings":[],"unresolved":[]}'}}]}).encode()
-    with patch.dict(os.environ, {'MIMO_API_KEY': 'dummy'}, clear=True), \
+    with patch.dict(os.environ, {'OPENAI_API_KEY': 'dummy'}, clear=True), \
             patch.object(a.dual_review, 'verify_skill', return_value='a' * 40), \
             patch.object(a.Path, 'read_text', return_value='guidance'), \
             patch.object(a.connection.secrets, 'token_urlsafe', return_value='dummy'), \
@@ -39,7 +39,7 @@ class Compat(unittest.TestCase):
                 {'role': 'assistant', 'content': None, 'reasoning_content': 'history',
                  'tool_calls': [call]},
                 {'role': 'tool', 'tool_call_id': 'c', 'content': 'ok'}]}
-        with offline() as up:
+        with offline(model=a.connection.MODEL) as up:
             r = a.BoundedReviewRelay(live=True, api_key='dummy', attempt_cap=1)
             args = (json.dumps(p).encode(), 'Bearer ' + r.token,
                     '/v1/chat/completions')
@@ -59,9 +59,11 @@ class Compat(unittest.TestCase):
             out = a.cloudflare('diff', {}, attempt_cap=1)
             r, body = up.call_args.args
             p = json.loads(body)
-            self.assertEqual((p['thinking'], p['max_tokens'], r.attempts,
+            # MiMo-only fields must not reach the other provider.
+            self.assertFalse({'thinking', 'max_tokens', 'tools', 'tool_choice'} & set(p))
+            self.assertEqual((p['reasoning_effort'], p['max_completion_tokens'], r.attempts,
                               r.completed, r.payload_budget.bytes),
-                             ({'type': 'disabled'}, 2048, 1, 1, len(body)))
+                             ('medium', 16384, 1, 1, len(body)))
             self.assertEqual((out['findings'], out['unresolved']), ([], []))
             up.assert_called_once()
 
@@ -69,7 +71,7 @@ class Compat(unittest.TestCase):
         with offline('length') as up:
             with self.assertRaises(a.LaneError) as caught:
                 a.cloudflare('diff', {}, attempt_cap=1)
-            self.assertEqual(json.loads(up.call_args.args[1])['thinking'], {'type': 'disabled'})
+            self.assertIs(json.loads(up.call_args.args[1])['store'], False)
             d = caught.exception.diagnostics
             self.assertEqual((d['response_reason'], d['http_attempts'],
                               d['completed_responses']), ('length_stop', 1, 0))

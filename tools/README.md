@@ -14,6 +14,10 @@
 
 `dual_review.py` prepares a same-base/head Alibaba + Cloudflare handoff and checks recorded lane status. The complete pinned Cloudflare skill is repository-local. This tool invokes neither reviewer. See [setup, limitations and remaining adapters](../docs/dual-review.md).
 
+## Central hub
+
+`central_review_hub.py` (paid review) and `central_review_observe.py` (unpaid ledger and shadow gate) are off by default. See [operations](../docs/review-operations.md).
+
 ## Current routing context
 
 - For code changes, select an appropriate Codex, Claude Code, or Antigravity route per the [routing guide](../docs/routing-guide.md).

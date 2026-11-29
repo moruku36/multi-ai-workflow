@@ -5,14 +5,16 @@
 人が判断するAI開発チームの構成、source-only PRレビューツール、設定テンプレートをまとめています。
 
 > **次の開発の入口：[全リポジトリPR品質ゲート・詳細設計](docs/global-review-design.ja.md)**
-> 実装開始予定は **2026-11-18 JST**。本更新は文書のみで、今夜は有効化しません。
+> 実装開始予定は **2026-11-18 JST**。当初の更新は文書のみでした。
+>
+> **2026-11-30：** P0照合・P1集約gate・P2台帳／保護監査をsourceに追加（全ゲート無効、実workflow未受入）。[運用手順と有効化の順序](docs/review-operations.ja.md)
 
 ## 現在あるもの / 次に作るもの
 
 | 項目 | 現source・証拠 | 次の段階 |
 |---|---|---|
-| PRレビュー | Alibaba OpenCodeReviewとCloudflare手法のlaneはXiaomi MiMo `mimo-v2.6-pro`を使用。過去の限定smoke成功と、その後の不完全なレビューを記録。 | freshな固定revisionで両laneの完全受入。同providerの2laneをprovider独立承認と呼ばない。 |
-| 中央hub | poll、予約、署名one-targetのsourceあり。checked-in recurring configはfalse、現在のlive設定は未確認。 | 既存hubを拡張し、対象台帳・提案webhook・最新identityのCI集約を追加。 |
+| PRレビュー | バグ側（Alibaba OpenCodeReview）はXiaomi `mimo-v2.6-pro`、セキュリティ側（Cloudflare手法）は2026-11-30のsourceからOpenAI `gpt-6.1-terra`（live未受入）。過去の限定smoke成功と、その後の不完全なレビューを記録。 | freshな固定revisionで両laneの完全受入。実装者と別providerのレビュアーを1社以上確認する。 |
+| 中央hub | poll、予約、署名one-target、無料の対象台帳・保護監査、shadow集約gateのsourceあり。checked-in recurring configはfalse、runtime variableは未設定（2026-11-30）。 | [順序どおり](docs/review-operations.ja.md#4-有効化の順序所有者の操作)実workflowで受入。webhookは未実装。 |
 | merge保護・修正 | 人のmerge方針あり。全repo強制とbounded修正自動化はlive受入済みではない。 | 1repoのno-write gate → 既存/新repo登録・保護 → 人承認の修正handoffから段階導入。 |
 
 基準SHA、過去記録の不一致、残る受入は[現状照合表](docs/global-review-design.ja.md#2-現状の照合sourceとliveを分ける)へ。Appの導入やlaneの緑だけでは、全PR保護の証明になりません。

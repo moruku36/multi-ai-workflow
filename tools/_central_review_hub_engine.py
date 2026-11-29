@@ -11,6 +11,8 @@ import time
 import uuid
 
 if __package__:
+    from .review_contracts import policy_digest, source_manifest
+    from .review_providers import INDEPENDENCE
     from ._central_review_hub_support import (
         ANCHOR,
         Blocked,
@@ -36,6 +38,8 @@ if __package__:
         validate_config,
     )
 else:
+    from review_contracts import policy_digest, source_manifest
+    from review_providers import INDEPENDENCE
     from _central_review_hub_support import (
         ANCHOR,
         Blocked,
@@ -142,7 +146,7 @@ def check_summary(report, maximum):
     body = json_bytes(report).decode("ascii")
     # All source-derived strings have gone through plain(); no fence breakers
     # or mentions survive. Raw source/provider bodies are never included.
-    summary = ("Partial source-only review; same provider/model; independence unverified. "
+    summary = ("Partial source-only review; builder independence is not checked here. "
                "Untrusted finding previews require human resolution. No quality acceptance "
                "or merge authorization. Unknown outcomes consume reservations.\n\n```json\n"
                + body + "\n```")
@@ -230,7 +234,8 @@ def validate_one_shot(request, *, controller_revision, now):
 class Hub:
     """The injected seams never replace production lanes with synthetic success."""
 
-    def __init__(self, config, *, api, sources, lanes, preflight, now=None, deadline=None):
+    def __init__(self, config, *, api, sources, lanes, preflight, now=None, deadline=None,
+                 policy=None, revision=None):
         self.config = validate_config(config)
         self.limits = config["limits"]
         self.api, self.sources, self.lanes, self.preflight = api, sources, lanes, preflight
@@ -239,6 +244,8 @@ class Hub:
         self.aggregate = {"status": "BLOCKED_OR_UNKNOWN", "reservations": 0,
                           "completed": 0, "failed_or_unknown": 0}
         self.run_id = uuid.uuid4().hex
+        # Already-validated review policy and independently read controller SHA.
+        self.policy, self.revision = policy, revision
 
     def prepare_one_shot(self, envelope):
         """Verify operator AND launcher; no injectable authorization callback.
@@ -261,6 +268,7 @@ class Hub:
     def run_one_shot(self, envelope):
         try:
             request, authorization_deadline = self.prepare_one_shot(envelope)
+            self.revision = request["controller_revision"]
             binary = self.preflight()
             since = utc(request["eligible_since"])
             # Exactly one target. Never call installation/PR discovery here.
@@ -272,6 +280,12 @@ class Hub:
             self.aggregate["status"] = "BLOCKED_OR_UNKNOWN"
             self.aggregate["failed_or_unknown"] = max(1, self.aggregate["failed_or_unknown"])
             return dict(self.aggregate)
+
+    def target_seconds(self):
+        """Worst-case wall time of one target: fetch, both lanes and Check writes."""
+        return (self.limits["fetch_timeout_seconds"]
+                + len(LANES) * self.limits["lane_timeout_seconds"]
+                + 2 * self.limits["github_timeout_seconds"])
 
     def ledger(self):
         # A missing anchor, unavailable collection, corrupt row or any
@@ -363,8 +377,12 @@ class Hub:
                         authorization[k] for k in ("repository", "pr", "base", "head")))
                 if self.aggregate["reservations"] >= self.limits["reservations_per_run"]:
                     break
+                if (authorization is None and self.aggregate["reservations"]
+                        and self.deadline - time.monotonic() < self.target_seconds()):
+                    break  # Never consume another reservation this run cannot finish.
                 if current(self.api, repository, number, since) != (base, head):
                     require(authorization is None)
+                    self.aggregate["deferred"] = self.aggregate.get("deferred", 0) + 1
                     continue
                 digest = hashlib.sha256((repository.lower() + "\0" + base + "\0" + head).encode()).hexdigest()
                 external, target_identity = "central-v1:" + digest, base + ":" + head
@@ -399,7 +417,9 @@ class Hub:
                 report = {"schema_version": 1, "base_tip_sha": base, "head_sha": head,
                           "status": "RESERVED_OUTCOME_UNKNOWN", "lanes": {},
                           "merge_authorized": False, "review_quality_accepted": False,
-                          "independence": "NOT_VERIFIED_SAME_PROVIDER"}
+                          "independence": INDEPENDENCE,
+                          "controller_sha": self.revision,
+                          "policy_digest": policy_digest(self.policy, repository)}
                 if authorization is not None:
                     # Fixed, public-safe attribution; no token/signature/private evidence.
                     from central_one_shot_auth import canonical, DOMAIN
@@ -428,11 +448,15 @@ class Hub:
                         self.aggregate["failed_or_unknown"] += 1
                         any_failure = True
                         continue
-                    report = {**binding, **report}
+                    report = {**binding, **report,
+                              "source_manifest_digest": source_manifest(snapshots)["digest"]}
+                    moved = False
                     for lane in LANES:
                         require(time.monotonic() < self.deadline)
                         check_authorization()
-                        require(current(self.api, repository, number, since) == (base, head))
+                        if current(self.api, repository, number, since) != (base, head):
+                            moved = True
+                            break
                         # Never carry paid calls into a new UTC day using an
                         # earlier day's reservation. Keep the consumed marker.
                         require(utc(meta["reserved_at"]).date() == self.now().date())
@@ -441,7 +465,11 @@ class Hub:
                         # A durable unknown marker must be readable before any
                         # provider request, including after an earlier failure.
                         require(time.monotonic() < self.deadline)
-                        require(current(self.api, repository, number, since) == (base, head))
+                        if current(self.api, repository, number, since) != (base, head):
+                            # No request was sent. Correct the marker; never refund.
+                            report["lanes"][lane] = {**binding, "status": "NOT_STARTED"}
+                            moved = True
+                            break
                         require(utc(meta["reserved_at"]).date() == self.now().date())
                         check_authorization()
                         try:
@@ -457,11 +485,13 @@ class Hub:
                             outcome = failed_lane_metadata(lane, outcome.get("diagnostics"))
                         report["lanes"][lane] = {**outcome, **binding}
                         self.update_target(repository, check_id, target_identity, head, report)
+                    for lane in LANES:
+                        report["lanes"].setdefault(lane, {**binding, "status": "NOT_STARTED"})
                     complete = all(report["lanes"][lane]["status"] == "completed" for lane in LANES)
                     findings = sum(r.get("finding_count", 0) for r in report["lanes"].values())
                     gaps = sum(r.get("gap_count", 0) for r in report["lanes"].values())
                     try:
-                        stale = current(self.api, repository, number, since) != (base, head)
+                        stale = moved or current(self.api, repository, number, since) != (base, head)
                     except Exception:
                         stale = True  # Unverifiable current revision is a failure.
                     report["status"] = ("STALE_OR_UNVERIFIABLE" if stale else

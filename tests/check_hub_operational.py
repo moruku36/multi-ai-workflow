@@ -1,0 +1,197 @@
+"""Offline regressions for conditions observed on the real hub repository."""
+import base64
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import _central_review_hub_engine as engine
+import central_one_shot_auth as auth
+import central_one_shot_provenance as provenance
+import central_review_hub as hub
+from check_central_review_hub import BASE, ENV, HEAD, NOW, TARGET, Harness, pull, report
+
+REVISION = "9" * 40
+# Public half of a throwaway RSA key; the digest is its Node-exported SPKI PEM.
+JWK = {"kty": "RSA", "alg": "RS256", "use": "sig", "kid": "k", "e": "AQAB",
+       "n": "suKNhAXuLIFkaxw9Vfs2qs8_GfwpkKZ3q30fOWcbkNCMa_dpVSwyZl-WMS4XRkji4LG6UqyoTWcTz9Nw"
+            "iuadpBDcjcw4lb3qUsB3WgTSXUMzlBCqvac4x05E33yocUl3uzsKz0GpEvAlmQHUk660T8xMJpL4VeZf"
+            "vEzwnKRfGoYD5YWVaYB4rKFmQ6ArRVBZJUd2DpU8f3-2h3Gj3-p3Ya3lTrcYqx_UtiWVxWiw3DlfjYP4"
+            "2aQWRcrnXyQjKB3qOp0vRKUrwCl-gVAtQUaAfD8O_RuIizawviUc9LNUlZWXgmy0DEom1D54w397p_7J"
+            "_uXlc-7-LNlxaRvNKylHWw"}
+PEM_SHA256 = "42892d0140895310a2631cbe51c8eedbb754e2311efa0a98ac6d52ba5eb1f504"
+
+
+def b64url(raw):
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def claims(instant):
+    return {"iss": provenance.ISSUER, "aud": provenance.audience(None),
+            "repository": hub.HUB, "repository_id": provenance.REPOSITORY_ID,
+            "repository_owner": hub.OWNER, "repository_owner_id": provenance.OWNER_ID,
+            "ref": "refs/heads/main", "ref_type": "branch", "sha": REVISION,
+            "workflow_ref": provenance.WORKFLOW, "workflow_sha": REVISION,
+            "runner_environment": "github-hosted", "sub": provenance.SUBJECT,
+            "event_name": "schedule", "run_id": "7", "run_attempt": "1",
+            "iat": instant - 1, "nbf": instant - 1, "exp": instant + 300}
+
+
+class ProvenanceCases(unittest.TestCase):
+    def test_jwk_without_certificate_encodes_the_exact_public_key(self):
+        pem = provenance.public_key_pem(JWK)
+        self.assertEqual(hashlib.sha256(pem).hexdigest(), PEM_SHA256)
+        for change in ({"e": "Aw"}, {"kty": "EC"}, {"alg": "RS512"}, {"use": "enc"},
+                       {"n": JWK["n"][:100]}, {"n": JWK["n"] + "="}, {"n": None}):
+            with self.assertRaises(auth.Blocked):
+                provenance.public_key_pem({**JWK, **change})
+
+    def test_only_the_immutable_subject_and_ids_are_accepted(self):
+        instant = int(NOW.timestamp())
+
+        def check(values):
+            provenance.validate_claims(values, revision=REVISION, now=NOW, one_shot=False,
+                                       expected_audience=provenance.audience(None))
+
+        check(claims(instant))
+        for change in ({"sub": "repo:" + hub.HUB + ":ref:refs/heads/main"},
+                       {"sub": provenance.SUBJECT.replace(provenance.REPOSITORY_ID, "1")},
+                       {"repository_id": "1"}, {"repository_owner_id": "1"},
+                       {"repository_id": int(provenance.REPOSITORY_ID)}):
+            with self.assertRaises(auth.Blocked):
+                check({**claims(instant), **change})
+
+    def test_launcher_verifies_a_real_signature_from_a_key_without_x5c(self):
+        deadline = time.monotonic() + 30
+        auth.openssl3(deadline)  # Missing OpenSSL 3 is a failure, never a silent skip.
+        with tempfile.TemporaryDirectory(prefix="central-test-launcher-") as directory:
+            scratch = Path(directory).resolve()
+
+            def openssl(*argv, maximum=8192):
+                return auth.bounded_command([auth.OPENSSL, *argv], cwd=scratch,
+                                            deadline=deadline, maximum=maximum)
+
+            openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048",
+                    "-out", "key.pem")
+            spki = openssl("pkey", "-in", "key.pem", "-pubout", "-outform", "DER")
+            modulus = spki[33:33 + 256]  # Fixed 2048-bit SPKI layout.
+            jwk = {**JWK, "n": b64url(modulus)}
+            values = claims(int(datetime.now(timezone.utc).timestamp()))
+            head = b64url(json.dumps({"alg": "RS256", "kid": "k", "typ": "JWT"}).encode())
+            signed = head + "." + b64url(json.dumps(values).encode())
+            (scratch / "signed").write_bytes(signed.encode())
+            openssl("dgst", "-sha256", "-sign", "key.pem", "-out", "sig", "signed")
+            token = signed + "." + b64url((scratch / "sig").read_bytes())
+            env = {"ACTIONS_ID_TOKEN_REQUEST_URL":
+                   "https://run.actions.githubusercontent.com/token?v=1",
+                   "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "capability",
+                   "GITHUB_REPOSITORY": hub.HUB, "GITHUB_REF": "refs/heads/main",
+                   "GITHUB_SHA": REVISION, "GITHUB_WORKFLOW_REF": provenance.WORKFLOW,
+                   "GITHUB_WORKFLOW_SHA": REVISION, "GITHUB_EVENT_NAME": "schedule",
+                   "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1"}
+
+            def verify(value):
+                with patch.dict(provenance.os.environ, env, clear=True), patch.object(
+                        provenance, "get_json", side_effect=[{"value": value}, {"keys": [jwk]}]):
+                    return provenance.verify_launcher(revision=REVISION, envelope=None,
+                                                      deadline=deadline)
+
+            self.assertEqual(verify(token), values)
+            forged = {**values, "run_id": "8"}
+            with self.assertRaises(auth.Blocked):
+                verify(head + "." + b64url(json.dumps(forged).encode()) + "."
+                       + token.rsplit(".", 1)[1])
+
+
+class HubLivenessCases(unittest.TestCase):
+    def test_shipping_launcher_runs_the_qualified_engine(self):
+        self.assertIs(hub.Hub, engine.Hub)
+        self.assertIs(hub.GitHub, engine.GitHub)
+        self.assertFalse(hub.load_config()["enabled"])
+        self.assertFalse(hub.load_config()["paid_execution_authorized"])
+        self.assertEqual(hub.load_policy()["gate_mode"], "off")
+
+    def test_pull_request_behind_its_base_does_not_block_the_others(self):
+        h = Harness(self)
+        behind = pull(1, "1" * 40)
+        behind["base"]["sha"] = "0" * 40  # GitHub keeps the old recorded base.
+        h.memory.pulls[TARGET] = [behind, pull(2, updated="2030-01-02T02:00:00Z")]
+        result = h.controller().run(ENV)
+        self.assertEqual(result, {"status": "COMPLETE", "reservations": 1, "completed": 1,
+                                  "failed_or_unknown": 0, "deferred": 1})
+        h.sources.assert_called_once_with(TARGET, BASE, HEAD)
+        self.assertEqual(len(h.ledger()), 1)
+
+    def test_head_moved_between_lanes_finalizes_stale_and_continues(self):
+        h = Harness(self)
+        other = "c" * 40
+        h.memory.pulls[TARGET] = [pull(1), pull(2, other, updated="2030-01-02T02:00:00Z")]
+
+        def moved(lane, binary, diff, snapshots):
+            outcome = h.lane(lane, binary, diff, snapshots)
+            h.memory.pulls[TARGET][0]["head"]["sha"] = "d" * 40
+            return outcome
+
+        h.lanes.side_effect = moved
+        result = h.controller().run(ENV)
+        first, second = h.receipts()
+        self.assertEqual((first["status"], first["conclusion"]), ("completed", "failure"))
+        saved = report(first)
+        self.assertEqual(saved["status"], "STALE_OR_UNVERIFIABLE")
+        self.assertEqual(saved["lanes"]["alibaba"]["status"], "completed")
+        self.assertEqual(saved["lanes"]["cloudflare"]["status"], "NOT_STARTED")
+        self.assertEqual(report(second)["status"], "BOTH_RECORDED_NOT_ACCEPTED")
+        self.assertEqual([c.args[0] for c in h.lanes.call_args_list],
+                         ["alibaba", "alibaba", "cloudflare"])
+        self.assertEqual((result["reservations"], result["completed"],
+                          result["failed_or_unknown"]), (2, 1, 1))
+        self.assertFalse(h.memory.unread_writes)
+
+    def test_unreadable_current_state_still_stops_the_whole_run(self):
+        h = Harness(self)
+        h.memory.pulls[TARGET] = [pull(1), pull(2, "c" * 40)]
+
+        def api(method, path, payload=None):
+            if path.endswith("/branches/trunk"):
+                raise OSError("offline")
+            return h.memory(method, path, payload)
+
+        h.api.side_effect = api
+        result = h.controller().run(ENV)
+        self.assertEqual(result["status"], "BLOCKED_OR_UNKNOWN")
+        self.assertEqual(h.ledger(), [])
+        h.lanes.assert_not_called()
+
+    def test_second_target_is_not_reserved_without_time_to_finish_it(self):
+        h = Harness(self)
+        h.memory.pulls[TARGET] = [pull(1), pull(2, "c" * 40, updated="2030-01-02T02:00:00Z")]
+        controller = h.controller()
+        controller.deadline = time.monotonic() + controller.target_seconds() - 1
+        result = controller.run(ENV)
+        self.assertEqual((result["status"], result["reservations"]), ("COMPLETE", 1))
+        self.assertEqual(len(h.ledger()), 1)
+        self.assertEqual(h.controller().run(ENV)["reservations"], 1)  # Next poll.
+
+    def test_receipt_binds_controller_policy_and_source_manifest(self):
+        h = Harness(self)
+        controller = h.controller()
+        controller.revision = REVISION
+        controller.policy = {"schema_version": 1, "gate_mode": "shadow", "repositories": [{
+            "full_name": TARGET, "repository_id": 1, "minimum_reviewer_providers": 2,
+            "minimum_independent_reviewers": 1, "required_checks": [],
+            "accepted_controller_revisions": []}]}
+        controller.run(ENV)
+        saved = report(h.receipts()[0])
+        self.assertEqual(saved["controller_sha"], REVISION)
+        for key in ("policy_digest", "source_manifest_digest"):
+            self.assertRegex(saved[key], r"\Asha256:[0-9a-f]{64}\Z")
+
+
+if __name__ == "__main__":
+    unittest.main()

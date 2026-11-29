@@ -14,6 +14,10 @@
 
 `dual_review.py` はAlibaba＋Cloudflareの同一base/headの依頼を作成し、結果の記録状態を確認します。Cloudflare公式スキル一式をリポジトリ内に固定導入しています。このツールはレビュアーを起動しません。[手順・制約・未実装アダプター](../docs/dual-review.ja.md)を参照してください。
 
+## 中央ハブ
+
+`central_review_hub.py`（有料レビュー）と`central_review_observe.py`（無料の台帳・shadow gate）は既定で無効です。[運用手順](../docs/review-operations.ja.md)を参照してください。
+
 ## 現在のルーティング
 
 - コード変更は[routing guide](../docs/routing-guide.ja.md)に従ってCodex、Claude Code、Antigravityなどから選びます。

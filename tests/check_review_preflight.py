@@ -28,7 +28,7 @@ def offline():
         enter(patch.dict(auto.os.environ, {
             'GITHUB_EVENT_PATH': str(Path(tmp) / 'event.json'),
             'GITHUB_REPOSITORY': 'example/repo', 'RUNNER_TEMP': tmp,
-            'MIMO_API_KEY': 'PRIVATE_DUMMY_KEY', 'OCR_BINARY': '/offline/ocr'}, clear=True))
+            'MIMO_API_KEY': 'PRIVATE_DUMMY_KEY', 'OPENAI_API_KEY': 'PRIVATE_OTHER_KEY', 'OCR_BINARY': '/offline/ocr'}, clear=True))
         enter(patch.object(auto.Path, 'read_text', return_value=json.dumps({'pull_request': pr})))
         enter(patch.object(auto.dual_review, 'verify_skill', return_value='offline'))
         enter(patch.object(auto.subprocess, 'run', side_effect=AssertionError('process')))
@@ -69,7 +69,7 @@ class ReviewPreflight(unittest.TestCase):
             self.assertEqual(json.loads(text), {
                 'schema_version': '1.0', 'base_tip_sha': BASE, 'head_sha': HEAD,
                 'merge_authorized': False, 'review_quality_accepted': False,
-                'independence': 'NOT_VERIFIED_SAME_PROVIDER',
+                'independence': 'NOT_VERIFIED_BUILDER_NOT_CHECKED',
                 'status': 'PREFLIGHT_REJECTED', 'lanes': {}})
             self.assertNotIn(str(stopped.exception), text)
             self.assertNotIn('PRIVATE', text)

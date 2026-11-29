@@ -3,11 +3,19 @@ from unittest import TestCase, main, mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'tools'))
 import automatic_dual_review as adr
 import ocr_mimo_connection as c
+import openai_guidance as o
 
 A, N, P, CAP = chr(0x3042), 18000, '/v1/chat/completions', adr.MAX_GUIDANCE_REQUEST_BYTES
-OK = json.dumps({'model': c.MODEL, 'choices': [{'finish_reason': 'stop', 'message': {
-    'content': '{"findings": [], "unresolved": []}'}}],
-    'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}).encode()
+def ok(model):
+  return json.dumps({'model': model, 'choices': [{'finish_reason': 'stop', 'message': {
+      'content': '{"findings": [], "unresolved": []}'}}],
+      'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}).encode()
+
+
+def reply(sender):
+  return ok(o.MODEL if isinstance(sender, o.BoundedGuidanceSender) else c.MODEL)
+
+
 REQ = json.dumps({'model': c.MODEL, 'messages': [{'role': 'user', 'content': ''}],
     'max_tokens': adr.MAX_OUTPUT_TOKENS, 'stream': False}).encode()
 
@@ -31,9 +39,9 @@ class RouteRepair(TestCase):
   def setUp(self):
     self.sent = []
     self.addCleanup(mock.patch.stopall)
-    mock.patch.dict(os.environ, {'MIMO_API_KEY': 'k'}).start()
+    mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'k'}).start()
     mock.patch.object(adr.dual_review, 'verify_skill', return_value='r').start()
-    mock.patch.object(c.Relay, '_forward', lambda s, b: self.sent.append(b) or OK).start()
+    mock.patch.object(c.Relay, '_forward', lambda s, b: self.sent.append(b) or reply(s)).start()
 
   def test_body(self):
     diff, snaps = inputs(N, N)
@@ -41,9 +49,9 @@ class RouteRepair(TestCase):
     p, src = json.loads(body), {'untrusted_diff': diff, 'untrusted_sources': snaps}
     self.assertIs(p['stream'], False)
     self.eq((len(body) <= CAP, len(json.dumps(json.dumps(src)).encode()) > CAP,
-        p['model'], p['max_tokens'], p['thinking'], [m['role'] for m in p['messages']],
+        p['model'], p['max_completion_tokens'], p['store'], [m['role'] for m in p['messages']],
         json.loads(p['messages'][1]['content'])),
-        (True, True, c.MODEL, adr.MAX_OUTPUT_TOKENS, {'type': 'disabled'},
+        (True, True, 'gpt-6.1-terra', o.MAX_COMPLETION_TOKENS, False,
          ['system', 'user'], src))
 
   def test_sender(self):
@@ -61,9 +69,9 @@ class RouteRepair(TestCase):
         ([], 'payload_size', 'request_http'))
     b = adr.PayloadBudget(2, request_bytes=8, cumulative_bytes=10)
     b.reserve(b'123456')
-    with self.assertRaises(adr.BudgetExceeded) as o:
+    with self.assertRaises(adr.BudgetExceeded) as over:
       b.reserve(b'123456')
-    self.eq((o.exception.reason, b.attempts, b.bytes), ('cumulative_payload', 1, 6))
+    self.eq((over.exception.reason, b.attempts, b.bytes), ('cumulative_payload', 1, 6))
 
   def test_cap(self):
     r, a = relay(attempt_cap=1)

@@ -49,7 +49,7 @@ def mocked_adapter(relay, cli, shutdown=None):
             Path("/offline/ocr"), sorted(auto.connection.BINARY_HASHES)[0])))
         stack.enter_context(patch.object(auto.connection, "child_environment", return_value={
             "OCR_LLM_TOKEN": "offline-relay", "OCR_LLM_URL": "http://127.0.0.1:1/v1"}))
-        stack.enter_context(patch.object(auto, "ReviewRelay", return_value=relay))
+        stack.enter_context(patch.object(auto, "BoundedReviewRelay", return_value=relay))
         stack.enter_context(patch.object(auto, "HTTPServer", OfflineServer))
         stack.enter_context(patch.object(auto.threading, "Thread", return_value=state.worker))
         state.git = stack.enter_context(patch.object(auto, "git", return_value=b""))
@@ -79,6 +79,7 @@ class CentralReviewRepairCases(unittest.TestCase):
             self.assertEqual(kwargs["cwd"], repo)
             self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
             self.assertNotIn("MIMO_API_KEY", kwargs["env"])
+            self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
             self.assertNotIn("GH_TOKEN", kwargs["env"])
             Path(argv[argv.index("--output") + 1]).write_text(json.dumps({
                 "status": "complete", "warnings": [], "llm": {"model": auto.connection.MODEL},

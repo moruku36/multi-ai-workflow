@@ -19,10 +19,10 @@ UNSAFE = 'untrusted-provider-text-not-for-receipts'
 
 class ReviewResponseReason(unittest.TestCase):
     def test_cloudflare_length_stays_incomplete(self):
-        raw = json.dumps({'model': auto.connection.MODEL, 'choices': [{
+        raw = json.dumps({'model': 'gpt-6.1-terra', 'choices': [{
             'finish_reason': 'length', 'message': {'content': UNSAFE}}],
             'usage': {'completion_tokens': 2048}}).encode()
-        with patch.dict(os.environ, {'MIMO_API_KEY': 'offline-dummy'}, clear=True), \
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'offline-dummy'}, clear=True), \
                 patch.object(auto.dual_review, 'verify_skill', return_value='a' * 40), \
                 patch.object(auto.Path, 'read_text', return_value='offline guidance'), \
                 patch.object(auto.connection.secrets, 'token_urlsafe', return_value='offline-token'), \

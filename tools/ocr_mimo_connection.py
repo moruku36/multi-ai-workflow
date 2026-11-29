@@ -75,6 +75,9 @@ class Relay:
     count. The production transport has no retries or redirect following.
     """
 
+    host, timeout = ENDPOINT_HOST, REQUEST_TIMEOUT  # Fixed per subclass, never input.
+    http_status = None
+
     def __init__(self, *, live: bool, api_key: str = ""):
         self.live, self.api_key = live, api_key
         self.token = secrets.token_urlsafe(32)
@@ -150,14 +153,15 @@ class Relay:
 
     def _forward(self, body: bytes) -> bytes:
         # No proxy env, redirect following, SDK retries, or endpoint fallback.
-        conn = http.client.HTTPSConnection(ENDPOINT_HOST, timeout=REQUEST_TIMEOUT)
+        conn = http.client.HTTPSConnection(self.host, timeout=self.timeout)
         try:
             conn.request("POST", "/v1/chat/completions", body, {
                 "Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
             })
             response = conn.getresponse()
+            self.http_status = response.status
             if response.status != 200:
-                raise ProbeError("MiMo HTTP response rejected")
+                raise ProbeError("provider HTTP response rejected")
             return response.read(MAX_RESPONSE_BYTES + 1)
         finally:
             conn.close()

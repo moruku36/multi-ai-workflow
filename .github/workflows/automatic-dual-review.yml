@@ -27,7 +27,7 @@ jobs:
           ENABLED: ${{ vars.DUAL_REVIEW_ENABLED }}
         run: |
           if [ "$ENABLED" != "true" ]; then
-            echo "::error::Set MIMO_API_KEY in Actions secrets, then DUAL_REVIEW_ENABLED=true after reviewing budgets."
+            echo "::error::Set MIMO_API_KEY and OPENAI_API_KEY in Actions secrets, then DUAL_REVIEW_ENABLED=true after reviewing budgets."
             exit 1
           fi
       - name: Check out trusted base controller, never PR code
@@ -46,6 +46,7 @@ jobs:
       - name: Run both real-diff review lanes
         env:
           MIMO_API_KEY: ${{ secrets.MIMO_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GH_TOKEN: ${{ github.token }}
           OCR_BINARY: ${{ runner.temp }}/opencodereview
         run: python3 tools/automatic_dual_review.py

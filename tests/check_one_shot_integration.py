@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import automatic_dual_review as auto
 import central_one_shot_auth as auth
 import central_one_shot_provenance as provenance
+import _central_review_hub_engine as engine
 import central_review_hub as hub
 from check_central_review_hub import Harness, NOW, ENV, BASE, HEAD, TARGET
 
@@ -96,10 +97,11 @@ class OneShotIntegration(unittest.TestCase):
         instant = int(NOW.timestamp())
         claims = {
             "iss": provenance.ISSUER, "aud": audience, "repository": hub.HUB,
-            "repository_owner": hub.OWNER, "ref": "refs/heads/main", "ref_type": "branch",
+            "repository_id": provenance.REPOSITORY_ID, "repository_owner": hub.OWNER,
+            "repository_owner_id": provenance.OWNER_ID, "ref": "refs/heads/main", "ref_type": "branch",
             "sha": REVISION, "workflow_ref": provenance.WORKFLOW, "workflow_sha": REVISION,
             "runner_environment": "github-hosted",
-            "sub": "repo:" + hub.HUB + ":ref:refs/heads/main",
+            "sub": provenance.SUBJECT,
             "event_name": "workflow_dispatch", "run_id": "1", "run_attempt": "1",
             "iat": instant - 1, "nbf": instant - 1, "exp": instant + 300,
         }
@@ -130,7 +132,7 @@ class OneShotIntegration(unittest.TestCase):
         authorization_deadline = time.monotonic() + 1800
         since = hub.utc(request["eligible_since"])
         candidates = [(since, TARGET, 1, BASE, HEAD)]
-        with patch.object(hub, "discover", side_effect=AssertionError("must not discover")):
+        with patch.object(engine, "discover", side_effect=AssertionError("must not discover")):
             result = h.controller()._run_targets(candidates, since, Path("/offline/opencodereview"),
                                                   authorization=request,
                                                   authorization_deadline=authorization_deadline)

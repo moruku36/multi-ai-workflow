@@ -2,6 +2,12 @@
 
 [English](central-review-hub.md)
 
+> **2026-11-30更新：** launcherは検証済みengineを使い、起動元検証・base移動・時間不足時の挙動を修正しました。
+> 現在の状態と有効化の順序は[運用手順](review-operations.ja.md)を参照。以下は各日付時点の記録です。
+> 変更点：baseが古い・close・draft化したPRは予約せず`deferred`に数えます。lane間でheadが動いた場合は
+> receiptを`STALE_OR_UNVERIFIABLE`で確定し、未送信laneを`NOT_STARTED`として次の候補へ進みます。
+> 1件を最後まで処理する時間が残っていなければ、2件目を予約しません。API障害時の全体停止は維持します。
+
 [2026-11-12のソース限定草案](bounded-hub-draft.ja.md)は、権限不足時に拒否する
 one-shot準備を追加します。定期実行やlive課金権限は有効化しません。
 

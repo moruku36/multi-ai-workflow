@@ -7,6 +7,7 @@ Missing/changed claim or certificate contracts block rather than downgrade.
 from __future__ import annotations
 
 import base64
+import binascii
 from datetime import datetime, timezone
 import hashlib
 import http.client
@@ -23,6 +24,11 @@ from central_one_shot_auth import (
 
 ISSUER = "https://token.actions.githubusercontent.com"
 WORKFLOW = HUB + "/.github/workflows/central-review-hub.yml@refs/heads/main"
+# GitHub issues immutable-ID subjects for this repository. Pin the stable IDs, so
+# a deleted/recreated account or repository with the same name never matches.
+OWNER_ID, REPOSITORY_ID = "12478466", "1365934149"
+SUBJECT = "repo:{}@{}/{}@{}:ref:refs/heads/main".format(
+    HUB.split("/")[0], OWNER_ID, HUB.split("/")[1], REPOSITORY_ID)
 
 
 def audience(envelope):
@@ -67,14 +73,41 @@ def decode_url(value, maximum):
     return raw
 
 
+def der(tag, body):
+    size = len(body)
+    if size < 128:
+        return bytes([tag, size]) + body
+    length = size.to_bytes((size.bit_length() + 7) // 8, "big")
+    return bytes([tag, 128 | len(length)]) + length + body
+
+
+def public_key_pem(key):
+    """RFC 8017 SubjectPublicKeyInfo from the TLS-fetched JWK n/e pair.
+
+    Not every published key carries x5c, and a self-signed leaf adds no trust
+    beyond the same TLS response. Encoding only; OpenSSL verifies the signature.
+    """
+    require(type(key) is dict and key.get("kty") == "RSA"
+            and key.get("alg") == "RS256" and key.get("use") == "sig"
+            and key.get("e") == "AQAB")
+    modulus = decode_url(key.get("n"), 1024)
+    require(256 <= len(modulus) <= 512 and modulus[0] >= 128 and modulus[-1] & 1)
+    rsa = der(0x30, der(0x02, bytes(1) + modulus) + der(0x02, bytes([1, 0, 1])))
+    algorithm = bytes.fromhex("300d06092a864886f70d0101010500")
+    body = binascii.b2a_base64(der(0x30, algorithm + der(0x03, bytes(1) + rsa)), newline=False)
+    lines = [body[i:i + 64] for i in range(0, len(body), 64)]
+    return b"\n".join([b"-----BEGIN PUBLIC KEY-----", *lines, b"-----END PUBLIC KEY-----", b""])
+
+
 def validate_claims(c, *, revision, expected_audience, now, one_shot):
     require(type(c) is dict and len(c) <= 128)
     required = {
         "iss": ISSUER, "aud": expected_audience, "repository": HUB,
-        "repository_owner": "moruku36", "ref": "refs/heads/main",
+        "repository_owner": "moruku36", "repository_id": REPOSITORY_ID,
+        "repository_owner_id": OWNER_ID, "ref": "refs/heads/main",
         "ref_type": "branch", "sha": revision, "workflow_ref": WORKFLOW,
         "workflow_sha": revision, "runner_environment": "github-hosted",
-        "sub": "repo:" + HUB + ":ref:refs/heads/main",
+        "sub": SUBJECT,
     }
     require(all(type(c.get(k)) is str and c[k] == v for k, v in required.items()))
     require(c.get("event_name") in (("workflow_dispatch",) if one_shot else
@@ -132,19 +165,10 @@ def verify_launcher(*, revision, envelope, deadline):
             and all(type(k) is dict for k in keys["keys"]))
     selected = [k for k in keys["keys"] if k.get("kid") == header["kid"]]
     require(len(selected) == 1)
-    key = selected[0]
-    require(key.get("kty") == "RSA" and key.get("alg") == "RS256"
-            and key.get("use") == "sig" and type(key.get("x5c")) is list
-            and 1 <= len(key["x5c"]) <= 4 and type(key["x5c"][0]) is str
-            and 0 < len(key["x5c"][0]) <= 8192)
-    cert = base64.b64decode(key["x5c"][0], validate=True)
-    require(len(cert) <= 6144)
+    public = public_key_pem(selected[0])
     openssl3(deadline)
     with tempfile.TemporaryDirectory(prefix="central-launcher-") as directory:
         scratch = Path(directory)
-        (scratch / "certificate.der").write_bytes(cert)
-        public = bounded_command([OPENSSL, "x509", "-inform", "DER", "-in", "certificate.der",
-                                  "-pubkey", "-noout"], cwd=scratch, deadline=deadline)
         (scratch / "public.pem").write_bytes(public)
         (scratch / "signature").write_bytes(signature)
         (scratch / "payload").write_bytes((parts[0] + "." + parts[1]).encode("ascii"))

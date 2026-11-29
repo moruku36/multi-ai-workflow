@@ -2,6 +2,14 @@
 
 [English](CHANGELOG.md) | [日本語](CHANGELOG.ja.md)
 
+## 2026-11-30
+
+- 中央ハブのlauncherを#71で検証したengineへ切替え、重複実装を削除。全ゲートは無効のまま。
+- 実運用で必ず停止する条件を修正：OIDCの不変ID subject、`x5c`の無いJWKS鍵、baseが古いPR 1件による全体停止。
+- 契約モジュール、shadow集約gate（P1）、無料の対象台帳・保護監査（P2の一部）、オフラインCIを追加。webhookと修正handoffは未実装。
+- セキュリティ側の実行providerをOpenAI `gpt-6.1-terra`へ変更し、PRごとの実装者申告と独立レビュアー1社以上の判定を追加。
+- [運用手順と検証記録](docs/review-operations.ja.md)を追加。有料呼出し・GitHubへの書込み・有効化・merge・保護設定変更なし。
+
 ## 2026-11-08
 
 - 日英 README を大枠の役割分担・論理構成・参照先へ整理。
