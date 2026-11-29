@@ -59,8 +59,9 @@ Check名は`global-review/merge-gate`です。次をすべて満たす場合だ�
 labelは申告であって証明ではありません。PRを変更できる主体は付けられるため、申告は独立レビュアーを
 減らす方向にだけ効きます。pushしてもlabelは残るので、実装者が変わったら付け直してください。
 
-判定が変わった時だけ新しいCheckを追記し、過去の結果は編集しません。証拠を読めない場合は
-以前の`success`を`failure`で置き換えます。fork・非default宛てPRにはCheckを作りません。
+判定が変わった時だけ新しいCheckを追記し、過去の結果は編集しません。証拠を読めない場合に
+以前の`success`を`failure`で置き換えるのは、gateがPR一覧と自身の履歴を読める間だけです。
+読めなければ以前の`success`が残ります（下記GATE-2）。fork・非default宛てPRにはCheckを作りません。
 `success`は承認ではなく、mergeは人が決めます。
 
 限界：再評価はpoll間隔に依存します。baseが動いてから次のpollまで古い`success`が残るため、
@@ -89,6 +90,20 @@ HTTPエラーは状態番号だけを`provider_http_status`へ残します。Ope
 
 費用の概算（単価は入力$1・出力$5／100万token、2026-11-30確認）：入力約3万・出力4千tokenで約$0.05。
 要求上限いっぱい（入力を6.5万tokenと仮定）かつ出力上限で約$0.15。実測値ではなく、金額の強制上限でもありません。
+
+### 有効化を妨げる未解決の指摘
+
+OpenAI Codex（`gpt-6.2-sol`）による`73cd252..686c746`の事後レビュー（2026-11-30）。自動レビューへの指摘
+（AR-1〜5、DOC-1）はsourceで修正済み。以下は未修正で、hubとgateはoffのままとします。
+
+- **GATE-1（blocking）：** App IDとCheck名だけでは、どのCIが動いたかを証明できない。PRが変更できるworkflowは、
+  同じAppから同じ名前のCheckを出せる。
+- **GATE-2（blocking）：** PR一覧の取得失敗、gate履歴の読取り不能、builder labelの変更では、以前の`success`が
+  残り得る。このCheckをmergeの必須条件にしない。
+- **GATE-3（important）：** 結論が`failure`のCheckでもreceiptを受理し得る。またidentityを、生成側が書いた値と
+  照合せず、現在のPRから計算している。
+- **HUB-1（important）：** 署名済みone-shot envelopeをstepの環境変数で渡しており、runnerがログへ出す。
+  手順3より前に修正する。
 
 ## 4. 有効化の順序（所有者の操作）
 
@@ -134,7 +149,8 @@ hubの`main`が進むと、以前のreceiptは`controller_changed`で失効し�
 ## 6. 検証記録（2026-11-30、ローカル）
 
 - オフライン：新規50件を含むhub関連104件。POSIX Python 3.14で、OpenSSL 3を要求する2件を除き成功。
-  その2件は、version確認だけを緩めた一時コピー（OpenSSL 4.1）で成功。Ubuntu 24.04では未実行。
+  その2件は、version確認だけを緩めた一時コピー（OpenSSL 4.1）で成功。この時点でUbuntu 24.04では未実行。
+  その後`d971018`がUbuntuで104件すべて成功（2026-11-29 UTC）。
 - 変異確認：判定・検証を1箇所ずつ壊した18通りを、すべてテストが検出。
 - OpenAI側：通信を差し替え、実際のfork workerとreceipt変換まで動作。実APIは未呼出しで、応答のmodel名の形式、
   strict schemaの受理、所要時間、レビュー品質は未確認。

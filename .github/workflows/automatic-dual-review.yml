@@ -19,6 +19,8 @@ concurrency:
 
 jobs:
   review:
+    # Forks never spend: a same-repository head already required write access.
+    if: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:

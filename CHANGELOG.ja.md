@@ -8,6 +8,7 @@
 - 実運用で必ず停止する条件を修正：OIDCの不変ID subject、`x5c`の無いJWKS鍵、baseが古いPR 1件による全体停止。
 - 契約モジュール、shadow集約gate（P1）、無料の対象台帳・保護監査（P2の一部）、オフラインCIを追加。webhookと修正handoffは未実装。
 - セキュリティ側の実行providerをOpenAI `gpt-6.1-terra`へ変更し、PRごとの実装者申告と独立レビュアー1社以上の判定を追加。
+- OpenAI Codexの事後レビューを受け、再開前の自動レビューを強化：同一リポジトリのPRのみ、UTC 1日最大6予約、予約の完全な確認と読直し、control pathと未許可toolの拒否、事前サイズ確認、絶対期限。gateとhubの未解決の指摘を記録。
 - [運用手順と検証記録](docs/review-operations.ja.md)を追加。有料呼出し・GitHubへの書込み・有効化・merge・保護設定変更なし。
 
 ## 2026-11-08

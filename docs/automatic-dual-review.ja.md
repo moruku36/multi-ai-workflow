@@ -32,6 +32,9 @@
 一時Gitリポジトリに再構成して渡します。コミットmetadata・未変更コードは対象外です。
 削除だけの変更・実行権限変更・binary・symlink・submoduleなどは未対応として
 失敗し得ます。最大20パス、元差分64KiB、before/after合計64KiBです。
+パスの一部が「.」で始まる、`opencodereview`を含む、`config.json`／`rule.json`である場合も拒否します。
+固定版CLIがレビュー対象のtreeからproject ruleを読み込むためです。`.github/`も含まれるため、
+その変更には別の独立レビューが必要です。
 
 ## 設定と再確認
 
@@ -47,21 +50,25 @@
 4. 小さいPRを作成／更新し、固定headの両系統receiptを確認します。
    1回の疎通用実行の成功だけで、一般的な対応範囲や後続の失敗からの復旧を証明しません。
 
-有効化・Secret不足は明示的に失敗します。forkはソース入力としてのみ読み、
-forkのスクリプトをSecret付きで実行しません。main以外のPR・ローカル未コミット変更は
+有効化・Secret不足は明示的に失敗します。forkのPRはskipし、課金しません。
+書込み権限が必要な、同じリポジトリ内のheadだけを対象とします。main以外のPR・ローカル未コミット変更は
 対象外です。schedule・push起動・自動マージは追加しません。
 
 ## 呼出し上限と再試行
 
 1イベントにつきAlibabaは失敗込み最大8HTTP、1要求64KiB・出力2,048tokens、
-Cloudflareは最大1HTTP、1要求192KiB・出力2,048tokensです。
-provider timeout 30秒、Alibaba process 150秒、job全体8分。
-上流への自動再試行・redirect追従はありません。
-ドル建て強制上限・日次累積課金上限はありません。有効化は継続課金の開始です。
+Cloudflareは最大1HTTP、1要求192KiB・完了16,384tokens（推論分を含む）です。
+socket timeoutはMiMo 30秒・Terra 180秒、laneごとの絶対期限は170秒・180秒、
+Alibaba process 150秒、job全体8分。上流への自動再試行・redirect追従はありません。
+セキュリティ側の要求サイズは予約前に確認します。予約はUTCの1日あたり最大6件で、
+このリポジトリのrunとCheckから数え、完全に数えられなければ停止します。
+ドル建ての強制上限はありません。有効化は継続課金の開始です。
 金額上限はprovider側でも設定してください。停止はDUAL_REVIEW_ENABLED=falseです。
 
 モデル呼出し前にcheck-runで実行予約し、repository単位のconcurrencyで直列化。
-同じbase-tip/headは失敗・rerunを含め自動再実行しません。
+同じbase-tip/headは失敗を含め自動再実行しません。workflowのrerunでは課金しません。
+予約は呼出し前に読み直して照合します。PRは予約前と各laneの前に再取得し、移動・close済みなら
+未送信のlaneを`NOT_STARTED`にします。この保証はGitHubがCheckを保持・列挙する期間に限ります。
 予約応答喪失・中断・結果不明は人による照合が必要です。予約を消して再試行しないでください。
 新しいhead/baseは別の課金対象です。GitHubのconcurrency仕様により連続更新時の
 pending jobが置き換わる場合があるため、全ての瞬間的commitではなく最新headが対象です。

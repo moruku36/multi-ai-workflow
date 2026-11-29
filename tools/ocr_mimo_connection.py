@@ -15,7 +15,9 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 VERSION = "v1.13.7"
@@ -67,6 +69,42 @@ def child_environment(token: str, port: int) -> dict[str, str]:
     return env
 
 
+class _Deadline:
+    """End one exchange at an absolute time, even while bytes still trickle in.
+
+    A socket timeout restarts with every byte received, so it cannot bound the whole.
+    """
+
+    def __init__(self, conn, deadline):
+        self.conn, self.sock, self.expired, self.timer = conn, None, False, None
+        if deadline is not None:
+            self.timer = threading.Timer(max(0.0, deadline - time.monotonic()), self._abort)
+            self.timer.daemon = True
+            self.timer.start()
+
+    def _abort(self):
+        self.expired = True
+        for sock in (self.sock, getattr(self.conn, "sock", None)):
+            try:
+                # The raw socket: shutting down TLS here would race the reader.
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+            except Exception:
+                pass  # Not connected yet, or already closed.
+
+    def hold(self):
+        # http.client drops conn.sock once a closing response starts.
+        self.sock = getattr(self.conn, "sock", None)
+        self.check()
+
+    def check(self):
+        if self.expired:
+            raise ProbeError("exchange deadline reached")
+
+    def cancel(self):
+        if self.timer is not None:
+            self.timer.cancel()
+
+
 class Relay:
     """Serialized, two-attempt relay. Failure permanently stops upstream calls.
 
@@ -77,6 +115,7 @@ class Relay:
 
     host, timeout = ENDPOINT_HOST, REQUEST_TIMEOUT  # Fixed per subclass, never input.
     http_status = None
+    attempt_deadline = None  # Absolute monotonic time, or None for no deadline.
 
     def __init__(self, *, live: bool, api_key: str = ""):
         self.live, self.api_key = live, api_key
@@ -154,16 +193,23 @@ class Relay:
     def _forward(self, body: bytes) -> bytes:
         # No proxy env, redirect following, SDK retries, or endpoint fallback.
         conn = http.client.HTTPSConnection(self.host, timeout=self.timeout)
+        limit = _Deadline(conn, self.attempt_deadline)
         try:
             conn.request("POST", "/v1/chat/completions", body, {
                 "Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
             })
+            limit.hold()
             response = conn.getresponse()
             self.http_status = response.status
             if response.status != 200:
                 raise ProbeError("provider HTTP response rejected")
-            return response.read(MAX_RESPONSE_BYTES + 1)
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            limit.check()
+            return raw
         finally:
+            limit.cancel()
+            if limit.expired:
+                self.stop_reason = "deadline"
             conn.close()
 
     def _mock(self) -> bytes:

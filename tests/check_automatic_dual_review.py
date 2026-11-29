@@ -42,10 +42,16 @@ class Selected(unittest.TestCase):
     def test_unsupported_symlink_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, base, _ = fixture(Path(tmp))
-            (repo / 'link').symlink_to('sample.py')
-            head = commit(repo, 'link')
-            with self.assertRaises(ValueError):
-                auto.collect(repo, base, head)
+            # Record the modes directly: hosts with core.symlinks=false cannot add a link.
+            blob = auto.git(repo, 'rev-parse', 'HEAD:sample.py').decode().strip()
+            for mode, oid in (('120000', blob), ('160000', base), ('100755', blob)):
+                auto.git(repo, 'update-index', '--add', '--cacheinfo', f'{mode},{oid},link')
+                tree = auto.git(repo, 'write-tree').decode().strip()
+                head = auto.git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                                'commit-tree', tree, '-p', base, '-m', 'link').decode().strip()
+                with self.assertRaises(ValueError) as stopped:
+                    auto.collect(repo, base, head)
+                self.assertEqual(str(stopped.exception), 'symlinks and submodules unsupported')
 
     def test_actual_cli_loopback_no_upstream(self):
         binary = Path(os.environ['OCR_TEST_BINARY'])
@@ -59,7 +65,7 @@ class Selected(unittest.TestCase):
         self.assertGreater(result['http_attempts'], 0)
 
     def test_duplicate_unknown_reservation_stops_before_post(self):
-        marker = {'check_runs': [{'external_id': 'base:head', 'status': 'in_progress'}]}
+        marker = {'total_count': 1, 'check_runs': [{'external_id': 'base:head', 'status': 'in_progress'}]}
         with patch.object(auto, 'api', return_value=marker) as api:
             with self.assertRaises(ValueError):
                 auto.reserve('example/repo', 'base', 'head')

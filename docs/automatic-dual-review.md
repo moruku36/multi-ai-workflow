@@ -35,7 +35,10 @@ disposable before/after source snapshot of the changed regular text blobs;
 commit metadata and unchanged repository context are outside its coverage.
 Deletion-only, executable-mode, binary, symlink, submodule, oversized or unsupported
 changes can be blocked rather than silently accepted. Limits are 20 paths,
-64 KiB original diff and 64 KiB cumulative before/after source.
+64 KiB original diff and 64 KiB cumulative before/after source. Any path part that
+starts with a dot, contains `opencodereview`, or is `config.json` / `rule.json` is
+rejected, because the pinned CLI loads project rules from the reviewed tree. This
+includes `.github/`: such PRs need another independent review.
 
 ## Setup and revalidation
 
@@ -53,23 +56,29 @@ and activated its PR workflow, but broad live acceptance remains outstanding.
    exact head. A single successful smoke run does not establish general
    coverage or recovery from later failures.
 
-Missing activation or secret fails visibly. Fork contributions are source data;
-no fork script/workflow is executed with secrets. PRs to other base branches and
+Missing activation or secret fails visibly. Fork PRs are skipped and never spend:
+only same-repository heads, which already required write access, are reviewed. PRs to other base branches and
 local uncommitted edits are not covered. No schedules, push trigger or auto-merge.
 
 ## Resource and retry limits
 
 Per eligible event: Alibaba at most 8 HTTP attempts (including failures), 64 KiB
 request body, 2,048 output tokens/request; Cloudflare at most 1 HTTP attempt,
-192 KiB request body, 2,048 output tokens. Provider timeout 30s, Alibaba process
-150s, entire job 8min. The controller has no upstream retries or redirect following.
-There is NO enforced dollar cap and no cumulative daily spending cap. Repository
+192 KiB request body, 16,384 completion tokens including reasoning. Socket timeouts
+are 30s (MiMo) and 180s (Terra); absolute deadlines are 170s and 180s per lane, the
+Alibaba process 150s, the entire job 8min. No upstream retries or redirect following.
+The security request size is checked before reserving. At most 6 reservations are
+made per UTC day, counted from this repository's runs and Checks; an incomplete count
+stops the run. There is NO enforced dollar cap. Repository
 activation explicitly enables recurring paid calls; use provider billing limits
 for a monetary ceiling. Stop activation by setting DUAL_REVIEW_ENABLED=false.
 
 A durable check-run reservation precedes any model call. The repository-wide
 concurrency group serializes reservations. Same base-tip/head is never
-automatically replayed, even after partial failure or workflow rerun. A lost
+automatically replayed, even after partial failure. Workflow reruns never spend, and
+the marker is read back before any call. The PR is read again before reserving and
+before each lane; if it moved or closed, unsent lanes are `NOT_STARTED`. The guarantee
+lasts as long as GitHub retains the Check and lists it. A lost
 reservation response, interruption or unknown model result requires manual
 reconciliation; do not erase the marker or blindly rerun. New head/base pairs
 are new billable reviews. GitHub may coalesce pending concurrency jobs during

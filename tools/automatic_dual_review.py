@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Trusted PR controller. Never execute PR code. No automatic API retries."""
 from __future__ import annotations
+from datetime import datetime, timezone
 import hashlib
 import http.client
 from http.server import HTTPServer
@@ -25,6 +26,7 @@ from openai_guidance import BoundedGuidanceSender, SYSTEM, build_guidance_body  
 from review_budget import (  # noqa: F401 (re-exported limits)
     BudgetExceeded, MAX_CUMULATIVE_PAYLOAD_BYTES, MAX_GUIDANCE_REQUEST_BYTES,
     MAX_REQUEST_BYTES, PayloadBudget, effective_attempt_cap)
+import review_admission
 import review_providers
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +34,8 @@ MAX_SOURCE = 65536  # Compatibility name; no caller may raise this via PR input.
 MAX_DIFF_BYTES = 65536
 MAX_SNAPSHOT_BYTES = 65536
 MAX_LANE_CALLS = MAX_CALLS
+LANE_SECONDS = {'alibaba': 170, 'cloudflare': 180}  # Whole lane; the job allows 480.
+REVIEW_TOOLS = frozenset(('task_done', 'code_comment'))
 MAX_OUTPUT_TOKENS = 2048
 _MAX_FAILURE_OUTPUT_BYTES = 262144
 _CLI_RUN_FAILURE_FIELD = 'cli_run_failure_classification'
@@ -66,6 +70,9 @@ class BoundedReviewRelay(ReviewRelay):
             self.halted = True
             self.stop_reason = 'deadline'
             raise connection.ProbeError('authorization expired')
+        if self.attempt_deadline is not None:
+            self.timeout = min(connection.REQUEST_TIMEOUT,
+                               max(0.001, self.attempt_deadline - time.monotonic()))
         # Override CLI thinking settings at the final automatic sender.
         payload = json.loads(body)
         payload['thinking'] = {'type': 'disabled'}
@@ -79,7 +86,32 @@ class BoundedReviewRelay(ReviewRelay):
         response = super()._forward(body)
         # Observe before inherited ReviewRelay validation replaces the failure.
         observe_response_reason('alibaba', self, response)
+        # --tools limits what the CLI advertises, not what it dispatches.
+        if unlisted_tools(response):
+            self.halted = True
+            self.response_reason = 'unexpected_tools'
+            raise connection.ProbeError('unlisted tool call rejected')
         return response
+
+
+def unlisted_tools(raw):
+    """True unless every requested tool is an output tool. Malformed JSON is left
+    to the inherited validation, which rejects it before the CLI sees it."""
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return False
+    try:
+        for choice in data['choices']:
+            message = choice['message']
+            if message.get('function_call') or any(
+                    call['function']['name'] not in REVIEW_TOOLS
+                    for call in message.get('tool_calls') or []):
+                return True
+    except Exception:
+        # Wrong shape: inherited validation rejects it unless it carries tool calls.
+        return b'tool_calls' in raw or b'function_call' in raw
+    return False
 
 
 def git(repo, *args):
@@ -105,6 +137,7 @@ def collect(repo, base, head):
                 base, head, '--').decode().split('\0')[:-1]
     if len(paths) > 20:
         raise ValueError('too many changed paths')
+    review_admission.reject_control_paths(paths)
     snapshots, total = {}, 0
     for path in paths:
         if (not path or path.startswith('/') or '\\' in path or
@@ -437,13 +470,24 @@ def alibaba(binary, snapshots, *, attempt_cap=None, attempt_deadline=None):
             **{key: value for key, value in stats.items() if key != 'failure_stage'}}
 
 
+def read_guidance():
+    skill = ROOT / '.agents/skills/security-audit'
+    names = ['SKILL.md', 'ATTACK-CLASSES.md', 'VALIDATION-AND-REPORTING.md']
+    return names, '\n'.join((skill / name).read_text() for name in names)
+
+
+def require_guidance_fits(diff, snapshots):
+    """Escaping can grow source sevenfold; learn that before paying the other lane."""
+    body = build_guidance_body(diff, snapshots, read_guidance()[1])
+    if len(body) > MAX_GUIDANCE_REQUEST_BYTES:
+        raise ValueError('security request exceeds budget')
+
+
 def cloudflare(diff, snapshots, *, attempt_cap=None, attempt_deadline=None):
     stage, relay = 'preflight', None
     try:
         revision = dual_review.verify_skill()
-        skill = ROOT / '.agents/skills/security-audit'
-        names = ['SKILL.md', 'ATTACK-CLASSES.md', 'VALIDATION-AND-REPORTING.md']
-        guidance = '\n'.join((skill / name).read_text() for name in names)
+        names, guidance = read_guidance()
         stage = 'request_setup'
         body = build_guidance_body(diff, snapshots, guidance)
         # Separate source-only request; reserve before HTTP, including failure.
@@ -503,19 +547,18 @@ def api(method, path, payload=None):
 def reserve(repository, base, head):
     prefix = '/repos/' + repository
     identity = base + ':' + head
-    page = 1
-    while True:
-        rows = api('GET', prefix + '/commits/' + head +
-                   '/check-runs?check_name=dual-review-receipt&filter=all&per_page=100&page=' + str(page))['check_runs']
-        if any(r.get('external_id') == identity for r in rows):
-            raise ValueError('already reserved; inspect previous run, no replay')
-        if len(rows) < 100:
-            break
-        page += 1
-    return api('POST', prefix + '/check-runs', {'name': 'dual-review-receipt',
+    rows = review_admission.receipts(api, repository, head)
+    if any(r.get('external_id') == identity for r in rows):
+        raise ValueError('already reserved; inspect previous run, no replay')
+    check_id = api('POST', prefix + '/check-runs', {'name': review_admission.RECEIPT,
         'head_sha': head, 'external_id': identity, 'status': 'in_progress',
         'output': {'title': 'Two reviews reserved',
                    'summary': 'Unknown outcomes are not retried automatically.'}})['id']
+    if type(check_id) is not int:
+        raise ValueError('reservation outcome unknown; do not spend')
+    review_admission.require_readback(
+        api('GET', prefix + '/check-runs/' + str(check_id)), identity, head, check_id)
+    return check_id
 
 
 def main():
@@ -528,29 +571,49 @@ def main():
     base, head = pr['base']['sha'], pr['head']['sha']
     if any(not re.fullmatch('[0-9a-f]{40}', sha) for sha in (base, head)):
         raise ValueError('invalid SHA')
+    number = pr['number']
+    if type(number) is not int:
+        raise ValueError('invalid pull request number')
+
+    def require_current():
+        review_admission.require_eligible(
+            api('GET', '/repos/' + repository + '/pulls/' + str(number)), repository, base, head)
+
     output = Path(os.environ['RUNNER_TEMP']) / 'dual-review-results'
     output.mkdir(mode=0o700, exist_ok=False)
     report = {'schema_version': '1.0', 'base_tip_sha': base, 'head_sha': head,
               'merge_authorized': False, 'review_quality_accepted': False,
               'independence': review_providers.INDEPENDENCE, 'status': 'PREFLIGHT_REJECTED', 'lanes': {}}
     try:
+        review_admission.require_first_attempt(os.environ)
+        review_admission.require_eligible(pr, repository, base, head)
         dual_review.verify_skill()
         if not review_providers.keys_present(os.environ):
             raise ValueError('configure Actions MIMO_API_KEY and OPENAI_API_KEY secrets')
         git(ROOT, 'fetch', '--no-tags', 'origin', base, head)
         binding, diff, snapshots = collect(ROOT, base, head)
         report.update(binding)
+        require_guidance_fits(diff, snapshots)
+        require_current()
+        review_admission.require_daily_budget(api, repository, datetime.now(timezone.utc))
         # Eligibility comes first; an attempted reservation may have persisted
         # even if its response is lost. Never continue or replay on failure.
         report['status'] = 'RESERVATION_FAILED_OR_UNKNOWN'
         check_id = reserve(repository, base, head)
         report['status'] = 'INCOMPLETE'
         for lane in ('alibaba', 'cloudflare'):
+            try:
+                require_current()
+            except Exception:
+                report['lanes'][lane] = {'status': 'NOT_STARTED', **binding}
+                continue  # Never spend on a pull request that moved or cannot be re-read.
+            deadline = time.monotonic() + LANE_SECONDS[lane]
             report['lanes'][lane] = {'status': 'OUTCOME_UNKNOWN', **binding}
             (output / 'receipt.json').write_text(json.dumps(report))
             try:
-                result = (alibaba(Path(os.environ['OCR_BINARY']), snapshots)
-                          if lane == 'alibaba' else cloudflare(diff, snapshots))
+                result = (alibaba(Path(os.environ['OCR_BINARY']), snapshots,
+                                  attempt_deadline=deadline) if lane == 'alibaba'
+                          else cloudflare(diff, snapshots, attempt_deadline=deadline))
                 report['lanes'][lane] = {**binding, **result, 'status': 'completed',
                     'scope': 'diff-only', 'reviewer_id': lane + '-source-review'}
             except LaneError as exc:
@@ -563,7 +626,7 @@ def main():
         completed = all(r['status'] == 'completed' for r in report['lanes'].values())
         count = sum(len(r.get('findings', [])) for r in report['lanes'].values())
         gaps = sum(len(r.get('unresolved', [])) for r in report['lanes'].values())
-        current = api('GET', '/repos/' + repository + '/pulls/' + str(pr['number']))
+        current = api('GET', '/repos/' + repository + '/pulls/' + str(number))
         stale = current['head']['sha'] != head or current['base']['sha'] != base
         report['status'] = 'STALE' if stale else 'BOTH_RECORDED_NOT_ACCEPTED' if completed else 'INCOMPLETE'
         conclusion = 'failure' if stale or not completed else 'action_required' if count or gaps else 'success'
