@@ -260,6 +260,12 @@ class Admission(unittest.TestCase):
         # Older runs can be rerun with older code; their variable must stay unused.
         self.assertIn("vars.AUTOMATIC_REVIEW_ENABLED }}", text)
         self.assertNotIn("vars.DUAL_REVIEW_ENABLED", text)
+        # One checkout, of the workflow's own revision: a PR's base.sha may predate the guards.
+        self.assertEqual([line.strip() for line in text.splitlines()
+                          if line.strip().startswith("ref:")], ["ref: ${{ github.workflow_sha }}"])
+        self.assertEqual(text.count("actions/checkout@"), 1)
+        self.assertNotIn("pull_request.base.sha", text)
+        self.assertIn("head.sha }}-${{ github.run_attempt }}\n", text)
         upload, publish = text.index("id: receipt"), text.index("automatic_dual_review.py publish")
         self.assertLess(upload, publish)
         self.assertIn("if: always() && steps.receipt.outcome == 'success'", text[upload:publish])

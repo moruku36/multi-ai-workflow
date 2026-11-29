@@ -34,10 +34,11 @@ jobs:
             echo "::error::Set MIMO_API_KEY and OPENAI_API_KEY in Actions secrets, then AUTOMATIC_REVIEW_ENABLED=true after reviewing budgets."
             exit 1
           fi
-      - name: Check out trusted base controller, never PR code
+      - name: Check out this workflow's own revision, never PR code
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          # Not the PR's base.sha: an older base holds a controller without the guards.
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 1
           persist-credentials: false
       - name: Download and verify pinned Alibaba CLI
@@ -60,7 +61,7 @@ jobs:
         if: always() && steps.review.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: dual-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          name: dual-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dual-review-results/receipt.json
           if-no-files-found: error
           retention-days: 7

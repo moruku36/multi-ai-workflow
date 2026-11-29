@@ -42,13 +42,13 @@ includes `.github/`: such PRs need another independent review.
 
 ## Setup and revalidation
 
-For a new installation, follow these steps; this repository has already merged
-and activated its PR workflow, but broad live acceptance remains outstanding.
+As of 2026-11-30 this version is not activated here; the activation described above
+was of the earlier version. Live acceptance of this version remains outstanding.
 
-1. Review and merge the implementation. The workflow uses the trusted base
-   version; it cannot validate itself on its installation PR.
-2. Set the existing MiMo key as the repository Actions secret MIMO_API_KEY using
-   GitHub Settings → Secrets and variables → Actions. Do not commit it.
+1. Review and merge the implementation. The workflow uses the version on main;
+   it cannot validate itself on its installation PR.
+2. Set the repository Actions secrets MIMO_API_KEY and OPENAI_API_KEY using
+   GitHub Settings → Secrets and variables → Actions. Do not commit them.
 3. Set repository variable AUTOMATIC_REVIEW_ENABLED to true after accepting the
    recurring-call limits below. No authentication or variable settings are
    changed by these instructions.
@@ -108,10 +108,10 @@ model text is printed to CI logs or posted as comments. Artifacts inherit repo
 Actions visibility: findings are repository-visible, not private host reports.
 No private local reports are uploaded. No branch-protection policy is changed.
 
-The controller, skill and dependencies come from the trusted main base SHA;
-PR blobs are fetched and read with Git object APIs only. No PR checkout,
-hooks, custom tools, dependencies, tests or builds run. Provider keys stay in
-the parent process; the CLI receives only a one-run loopback bearer token and
+The controller, skill and dependencies come from the running workflow's own revision
+on main, not from the PR's recorded base, which may predate these guards; PR blobs are fetched and read with Git object APIs only. No PR checkout,
+hooks, custom tools, dependencies, tests or builds run. The controller holds both
+provider keys and each lane worker uses its own; the CLI receives neither, only a one-run loopback bearer token and
 a small environment allowlist. Model-directed filesystem/search tools are
 disabled. Provider errors and arbitrary model content are not echoed.
 

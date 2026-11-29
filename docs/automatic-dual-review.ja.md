@@ -38,13 +38,13 @@
 
 ## 設定と再確認
 
-新規導入時は以下の手順を使います。このリポジトリではマージ・PR起動の有効化は
-済んでいますが、一般的な実運用の受入は残っています。
+2026-11-30時点で、この版は有効化していません。上記の有効化は以前の版の記録です。
+この版のliveでの受入は残っています。
 
-1. 実装をレビューしてmainへマージします。信頼済みbase側を動かすため、
+1. 実装をレビューしてmainへマージします。main上の版を動かすため、
    導入PR自身では新workflowの自己検証はできません。
-2. GitHub Settings → Secrets and variables → Actionsで既存キーを
-   MIMO_API_KEY Secretとして設定します。コードには保存しません。
+2. GitHub Settings → Secrets and variables → Actionsで
+   MIMO_API_KEYとOPENAI_API_KEYをSecretとして設定します。コードには保存しません。
 3. 下記の継続呼出し上限を確認し、repository variable
    AUTOMATIC_REVIEW_ENABLED=trueを設定します。この手順の記載で設定・認証は変更しません。
 4. 小さいPRを作成／更新し、固定headの両系統receiptを確認します。
@@ -92,10 +92,11 @@ JSON receiptは7日間のActions artifactへ保存を試みます。任意のモ
 CIログやコメントに出しません。artifactはrepositoryのActions公開範囲に従います。
 私的なローカル報告を送信しません。branch protectionは変更しません。
 
-controller・skill・依存コードは信頼済みmainのbase SHAから使用し、
+controller・skill・依存コードは、実行中のworkflow自身のmain上のrevisionから使用します。
+PRに記録されたbaseは防護より古いことがあるため使いません。
 PRはGit object APIで読み取るだけです。PRコード・hooks・custom tools・
 依存インストール・tests・buildは実行しません。
-provider keyは親processだけに保持し、CLIには使い捨てloopback tokenと
+provider keyはcontrollerが2つを保持し、各lane workerは自分の鍵を使います。CLIには鍵を渡さず、使い捨てloopback tokenと
 allowlist環境だけを渡します。モデルからのファイル探索ツールは無効です。
 
 ## 検証状態

@@ -99,7 +99,8 @@ and neither is an enforced monetary cap.
 
 Post-merge review of `73cd252..686c746` by OpenAI Codex (`gpt-6.2-sol`), 2026-11-30, and its re-check of
 `9492908`, which found the first fix incomplete. A third check, of `fd90d80`, required F1 to F4 and suggested F5 and F6.
-The automatic-review findings (AR-1 to AR-5, RECHECK-1 to RECHECK-6, F1 to F6) are addressed in source, with the limits stated in the
+A fourth, of `3dfcc0d`, required AR-R1 (an older base could supply an older controller) and suggested AR-R2
+and AR-R3. The automatic-review findings (AR-1 to AR-5, RECHECK-1 to RECHECK-6, F1 to F6, AR-R1 to AR-R3) are addressed in source, with the limits stated in the
 [automatic review guide](automatic-dual-review.md#resource-and-retry-limits); nothing is accepted live.
 One claim in RECHECK-1 did not match this repository: its `pull_request_target` runs report the PR head as
 `head_sha`. The findings below are not fixed, and the hub and gate stay off:
