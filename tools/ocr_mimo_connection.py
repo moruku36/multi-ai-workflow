@@ -77,6 +77,7 @@ class _Deadline:
 
     def __init__(self, conn, deadline):
         self.conn, self.sock, self.expired, self.timer = conn, None, False, None
+        self.deadline = deadline
         if deadline is not None:
             self.timer = threading.Timer(max(0.0, deadline - time.monotonic()), self._abort)
             self.timer.daemon = True
@@ -97,6 +98,9 @@ class _Deadline:
         self.check()
 
     def check(self):
+        # The clock decides; the timer thread may not have been scheduled yet.
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            self.expired = True
         if self.expired:
             raise ProbeError("exchange deadline reached")
 

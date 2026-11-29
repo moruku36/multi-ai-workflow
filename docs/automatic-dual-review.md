@@ -49,7 +49,7 @@ and activated its PR workflow, but broad live acceptance remains outstanding.
    version; it cannot validate itself on its installation PR.
 2. Set the existing MiMo key as the repository Actions secret MIMO_API_KEY using
    GitHub Settings → Secrets and variables → Actions. Do not commit it.
-3. Set repository variable DUAL_REVIEW_ENABLED to true after accepting the
+3. Set repository variable AUTOMATIC_REVIEW_ENABLED to true after accepting the
    recurring-call limits below. No authentication or variable settings are
    changed by these instructions.
 4. Open/update a small PR and inspect both lane receipts and the check on its
@@ -65,8 +65,9 @@ local uncommitted edits are not covered. No schedules, push trigger or auto-merg
 Per eligible event: Alibaba at most 8 HTTP attempts (including failures), 64 KiB
 request body, 2,048 output tokens/request; Cloudflare at most 1 HTTP attempt,
 192 KiB request body, 16,384 completion tokens including reasoning. Socket timeouts
-are 30s (MiMo) and 180s (Terra), the Alibaba process 150s, the entire job 8min. Each
-lane runs in a worker holding only its own provider key, killed with its children after
+are 30s (MiMo) and 180s (Terra), the Alibaba process 150s, the entire job 10min. Each
+lane runs in a worker that removes the GitHub token and the other provider key from its
+environment (a fork does not isolate memory) and is killed with its children after
 175s (MiMo) or 185s (Terra). A request already sent when a worker dies may still be billed.
 No upstream retries or redirect following. The security request size is checked before
 reserving. At most 6 reservations are made per UTC day, in a ledger of Checks on a fixed
@@ -74,11 +75,13 @@ commit of main; an incomplete listing stops the run. Principals with Checks writ
 could alter that ledger, so it is a guard against accidents and outsiders, not against
 repository writers. There is NO enforced dollar cap. Repository
 activation explicitly enables recurring paid calls; use provider billing limits
-for a monetary ceiling. Stop activation by setting DUAL_REVIEW_ENABLED=false.
+for a monetary ceiling. Stop activation by setting AUTOMATIC_REVIEW_ENABLED=false. Keep the earlier
+`DUAL_REVIEW_ENABLED` false: GitHub can rerun older runs with their original code, which
+lacks these guards, for 30 days. No reservation is made in the last 15 minutes of a UTC day.
 
 A durable check-run reservation precedes any model call. The repository-wide
 concurrency group serializes reservations. Same base-tip/head is never
-automatically replayed, even after partial failure. Workflow reruns never spend, and
+automatically replayed, even after partial failure. Reruns of this version never spend, and
 the marker is read back before any call. The PR is read again before reserving and
 before each lane; if it moved, closed or fell behind main, unsent lanes are `NOT_STARTED`.
 These are point-in-time reads: a change after the last one is found only at the end, and
@@ -93,7 +96,9 @@ a run; update the PR to obtain a fresh binding.
 
 ## Results and trust
 
-The dual-review-receipt check is failure for partial/stale results, action_required
+The Check is completed only after its receipt is uploaded; if that fails it stays in
+progress. It is point-in-time evidence: main or the PR can move right after the last read, so
+compare base and head again before relying on it. The dual-review-receipt check is failure for partial/stale results, action_required
 for findings or validation gaps, and success only for two completed source-only
 reviews with no recorded findings/gaps. Success is NOT quality acceptance,
 independence verification, finding adjudication or merge authority.

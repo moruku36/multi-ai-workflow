@@ -4,7 +4,10 @@ Every check fails closed. Nothing here reads policy, labels or text from a PR.
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 MAX_RESERVATIONS_PER_UTC_DAY = 6  # Same bound as the central hub.
+DAY_MARGIN = timedelta(minutes=15)  # The job is cancelled after 10.
 RECEIPT = 'dual-review-receipt'
 LEDGER = 'dual-review-budget-'
 LEDGER_COMMIT = 'f715e63bc2a76a02984c171d87d0b3bc94931676'  # On main; never changes.
@@ -45,6 +48,17 @@ def complete_rows(page, key):
     require(type(rows) is list and type(page.get('total_count')) is int
             and len(rows) == page['total_count'] <= 100, 'incomplete GitHub listing')
     return rows
+
+
+def require_day(now):
+    """Today, if the whole job must end before the next UTC day's budget begins."""
+    day = now.strftime('%Y-%m-%d')
+    require((now + DAY_MARGIN).strftime('%Y-%m-%d') == day, 'too close to the next UTC day')
+    return day
+
+
+def require_same_day(now, day):
+    require(now.strftime('%Y-%m-%d') == day, 'reservation belongs to another UTC day')
 
 
 def named_checks(api, repository, commit, name):

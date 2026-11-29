@@ -1,5 +1,6 @@
 """Exactly two independent offline cases, authored UNEXECUTED; no subcases."""
 from contextlib import contextmanager, ExitStack
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
@@ -41,7 +42,10 @@ def offline():
         h.digest.return_value.hexdigest.return_value = BINDING['diff_sha256']
         # Successive live PR reads; the last one repeats.
         h.pr, h.event, h.live = pr, json.loads(json.dumps(event)), [pr]
-        h.tip, h.suites, h.ledger, h.ends = BASE, 5, [], {}
+        h.tip, h.suites, h.ledger, h.ends, h.patched = BASE, 5, [], {}, []
+        h.outcome = Path(tmp) / 'dual-review-publish.json'
+        h.now = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+        enter(patch.object(auto, 'datetime', SimpleNamespace(now=lambda _zone: h.now)))
 
         def inline(lane, run, end):  # Real forked workers have their own cases.
             h.ends[lane] = end
@@ -51,6 +55,7 @@ def offline():
 
         def api(method, path, payload=None):
             if method == 'PATCH':
+                h.patched.append(payload)
                 return {}
             if method == 'POST':
                 row = {**payload, 'id': 7, 'app': {'slug': 'github-actions'}}

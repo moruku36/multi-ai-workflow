@@ -22,14 +22,16 @@ jobs:
     # Forks never spend: a same-repository head already required write access.
     if: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - name: Require explicit activation
         env:
-          ENABLED: ${{ vars.DUAL_REVIEW_ENABLED }}
+          # Not DUAL_REVIEW_ENABLED: rerunning an older run would use that variable with
+          # older code that lacks the spending guards. Keep it false.
+          ENABLED: ${{ vars.AUTOMATIC_REVIEW_ENABLED }}
         run: |
           if [ "$ENABLED" != "true" ]; then
-            echo "::error::Set MIMO_API_KEY and OPENAI_API_KEY in Actions secrets, then DUAL_REVIEW_ENABLED=true after reviewing budgets."
+            echo "::error::Set MIMO_API_KEY and OPENAI_API_KEY in Actions secrets, then AUTOMATIC_REVIEW_ENABLED=true after reviewing budgets."
             exit 1
           fi
       - name: Check out trusted base controller, never PR code
@@ -46,6 +48,7 @@ jobs:
           echo "8c1ff786161b6dc0e8dcb06107f18bda8b6181b39ce573400add4a39f90cf19d  $OCR_BINARY" | sha256sum --check
           chmod 500 "$OCR_BINARY"
       - name: Run both real-diff review lanes
+        id: review
         env:
           MIMO_API_KEY: ${{ secrets.MIMO_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -53,10 +56,16 @@ jobs:
           OCR_BINARY: ${{ runner.temp }}/opencodereview
         run: python3 tools/automatic_dual_review.py
       - name: Retain source-only review receipt
-        if: always()
+        id: receipt
+        if: always() && steps.review.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dual-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/dual-review-results/receipt.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
+      - name: Complete the Check only after its receipt is uploaded
+        if: always() && steps.receipt.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/automatic_dual_review.py publish

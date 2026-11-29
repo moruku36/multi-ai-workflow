@@ -46,7 +46,7 @@
 2. GitHub Settings → Secrets and variables → Actionsで既存キーを
    MIMO_API_KEY Secretとして設定します。コードには保存しません。
 3. 下記の継続呼出し上限を確認し、repository variable
-   DUAL_REVIEW_ENABLED=trueを設定します。この手順の記載で設定・認証は変更しません。
+   AUTOMATIC_REVIEW_ENABLED=trueを設定します。この手順の記載で設定・認証は変更しません。
 4. 小さいPRを作成／更新し、固定headの両系統receiptを確認します。
    1回の疎通用実行の成功だけで、一般的な対応範囲や後続の失敗からの復旧を証明しません。
 
@@ -58,17 +58,19 @@
 
 1イベントにつきAlibabaは失敗込み最大8HTTP、1要求64KiB・出力2,048tokens、
 Cloudflareは最大1HTTP、1要求192KiB・完了16,384tokens（推論分を含む）です。
-socket timeoutはMiMo 30秒・Terra 180秒、Alibaba process 150秒、job全体8分。
-各laneは自分のprovider keyだけを持つworkerで動き、MiMo 175秒・Terra 185秒で子processごと
+socket timeoutはMiMo 30秒・Terra 180秒、Alibaba process 150秒、job全体10分。
+各laneは、GitHub tokenと他方のprovider keyを環境変数から除いたworkerで動き（forkはメモリを隔離しません）、MiMo 175秒・Terra 185秒で子processごと
 強制終了します。終了時に送信済みの要求は課金され得ます。上流への自動再試行・redirect追従はありません。
 セキュリティ側の要求サイズは予約前に確認します。予約はUTCの1日あたり最大6件で、
 mainの固定commit上のCheckを台帳とし、完全に列挙できなければ停止します。Checksの書込み権限を持つ主体は
 台帳を変更できるため、事故と外部者への防護であり、リポジトリの書込み権限者への防護ではありません。
 ドル建ての強制上限はありません。有効化は継続課金の開始です。
-金額上限はprovider側でも設定してください。停止はDUAL_REVIEW_ENABLED=falseです。
+金額上限はprovider側でも設定してください。停止はAUTOMATIC_REVIEW_ENABLED=falseです。
+以前の`DUAL_REVIEW_ENABLED`はfalseのままにしてください。GitHubは過去の実行を30日間、元のコードで
+rerunでき、そのコードにはこれらの防護がありません。UTCの日付が変わる前の15分間は予約しません。
 
 モデル呼出し前にcheck-runで実行予約し、repository単位のconcurrencyで直列化。
-同じbase-tip/headは失敗を含め自動再実行しません。workflowのrerunでは課金しません。
+同じbase-tip/headは失敗を含め自動再実行しません。この版のworkflowのrerunでは課金しません。
 予約は呼出し前に読み直して照合します。PRは予約前と各laneの前に再取得し、移動・close済み、
 またはmainより古ければ、未送信のlaneを`NOT_STARTED`にします。いずれもその時点の読取りであり、
 最後の読取り後の変更は終了時に検出して`STALE`とします。mainより古いPRは課金前に止まるため、
@@ -80,6 +82,8 @@ baseブランチだけの移動では起動しません。PR更新で新しいbi
 
 ## 結果と境界
 
+Checkはreceiptのupload後にだけ完了し、uploadに失敗すれば進行中のまま残ります。
+これはその時点の証拠です。最後の読取り直後にmainやPRが動き得るため、使う前にbaseとheadを再確認してください。
 dual-review-receipt checkは、不完全・古い結果でfailure、
 指摘／検証残件ありでaction_required、両系統完了かつ記録された指摘・残件なしでsuccess。
 successでも品質合格・独立性確認・人手判定・マージ許可にはなりません。

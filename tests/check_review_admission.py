@@ -1,5 +1,6 @@
 """Offline cases for who may spend, on what, how often and for how long."""
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -176,6 +177,96 @@ class Admission(unittest.TestCase):
             self.stopped(h, "PREFLIGHT_REJECTED")
             h.reserve.assert_not_called()
 
+    def test_job_must_fit_before_the_next_utc_day(self):
+        for minute, second, allowed in ((44, 59, True), (45, 0, False), (59, 59, False)):
+            with offline() as h:
+                ready(h)
+                h.now = datetime(2026, 11, 30, 23, minute, second, tzinfo=timezone.utc)
+                if allowed:
+                    auto.main()
+                    self.assertEqual(h.ledger[0]["name"], "dual-review-budget-2026-11-30")
+                else:
+                    self.stopped(h, "PREFLIGHT_REJECTED")
+                    h.reserve.assert_not_called()
+
+    def test_lane_never_starts_on_another_utc_day(self):
+        with offline() as h:
+            ready(h)
+
+            def slow(*_args, **_kwargs):
+                h.now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+                return {"findings": [], "unresolved": []}
+            h.alibaba.side_effect = slow
+            with self.assertRaises(ValueError):
+                auto.main()
+            h.cloudflare.assert_not_called()
+            lanes = json.loads(h.receipt.read_bytes())["lanes"]
+            self.assertEqual(lanes["cloudflare"]["status"], "NOT_STARTED")
+
+    def test_check_is_completed_only_by_the_later_publish_step(self):
+        with offline() as h:
+            ready(h)
+            auto.publish()  # Nothing reserved yet.
+            auto.main()
+            self.assertEqual(h.patched, [])
+            self.assertEqual(json.loads(h.receipt.read_bytes())["status"],
+                             "BOTH_RECORDED_NOT_ACCEPTED")
+            auto.publish()
+            self.assertEqual([row["conclusion"] for row in h.patched], ["success"])
+
+    def test_publish_rechecks_everything_before_a_success(self):
+        for change in ("closed", "retargeted", "tip", "unreadable"):
+            with offline() as h:
+                ready(h)
+                auto.main()
+                h.live[:] = [{"closed": {**h.pr, "state": "closed"}, "unreadable": None,
+                              "retargeted": {**h.pr, "base": {**h.pr["base"], "ref": "dev"}}
+                              }.get(change, h.pr)]
+                h.tip = "f" * 40 if change == "tip" else BASE
+                with self.assertRaises(ValueError):
+                    auto.publish()
+                self.assertEqual([(row["conclusion"], row["output"]["title"]) for row in h.patched],
+                                 [("failure", "STALE")])
+
+    def test_final_receipt_is_saved_before_the_publish_request(self):
+        with offline() as h:
+            ready(h)
+            order, real = [], auto.save
+
+            def save(path, value):
+                order.append((path.name, value.get("status")))
+                if path.name == "dual-review-publish.json":
+                    raise OSError("interrupted")
+                real(path, value)
+            with patch.object(auto, "save", save):
+                with self.assertRaises(OSError):
+                    auto.main()
+            at = [name for name, _status in order].index("dual-review-publish.json")
+            self.assertEqual(order[at - 1], ("receipt.json", "BOTH_RECORDED_NOT_ACCEPTED"))
+            auto.publish()
+            self.assertEqual(h.patched, [])
+
+    def test_interrupted_save_keeps_the_previous_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "receipt.json"
+            auto.save(path, {"a": 1})
+            with patch.object(auto.os, "replace", side_effect=OSError("stop")):
+                with self.assertRaises(OSError):
+                    auto.save(path, {"a": 2})
+            self.assertEqual(json.loads(path.read_bytes()), {"a": 1})
+
+    def test_workflow_activation_and_publish_order(self):
+        text = (ROOT / ".github/workflows/automatic-dual-review.yml").read_text()
+        # Older runs can be rerun with older code; their variable must stay unused.
+        self.assertIn("vars.AUTOMATIC_REVIEW_ENABLED }}", text)
+        self.assertNotIn("vars.DUAL_REVIEW_ENABLED", text)
+        upload, publish = text.index("id: receipt"), text.index("automatic_dual_review.py publish")
+        self.assertLess(upload, publish)
+        self.assertIn("if: always() && steps.receipt.outcome == 'success'", text[upload:publish])
+        self.assertIn("if-no-files-found: error", text[upload:publish])
+        for name in ("MIMO_API_KEY", "OPENAI_API_KEY"):
+            self.assertNotIn("secrets." + name, text[upload:])
+
     def test_unclaimed_slot_never_spends(self):
         with offline() as h:
             ready(h)
@@ -204,7 +295,7 @@ class Admission(unittest.TestCase):
                     auto.main()
                 h.cloudflare.assert_called_once()
                 self.assertEqual(json.loads(h.receipt.read_bytes())["status"], "STALE")
-                self.assertEqual(h.api.call_args.args[2]["conclusion"], "failure")
+                self.assertEqual(json.loads(h.outcome.read_bytes())["conclusion"], "failure")
 
     def test_incomplete_listing_never_proves_the_marker_absent(self):
         for suites, page in ((5, {"total_count": 250, "check_runs": []}), (5, {"check_runs": []}),
@@ -292,6 +383,14 @@ class Admission(unittest.TestCase):
             self.assertTrue(relay.halted)
             self.assertIn(relay.response_reason, ("malformed_response", "unexpected_tools"))
 
+    def test_oversized_reply_is_rejected_before_it_is_rebuilt(self):
+        message = {"choices": [{"finish_reason": "stop", "message": {"content": "x"}}]}
+        body = json.dumps({"model": connection.MODEL, **message}).encode()
+        for size, accepted in ((connection.MAX_RESPONSE_BYTES, True),
+                               (connection.MAX_RESPONSE_BYTES + 1, False)):
+            forwarded = relay_exchange(None, raw=body.ljust(size))[1]
+            self.assertEqual(forwarded is not None, accepted)
+
     def test_oversized_security_request_is_known_before_reservation(self):
         with offline() as h:
             ready(h)
@@ -315,8 +414,9 @@ class Admission(unittest.TestCase):
                 self.assertEqual(deadline, h.ends[lane] - auto.LANE_GRACE)
         text = (ROOT
                 / ".github/workflows/automatic-dual-review.yml").read_text()
-        self.assertIn("timeout-minutes: 8", text)
-        self.assertLess(sum(auto.LANE_SECONDS.values()), 8 * 60 - 60)
+        self.assertIn("timeout-minutes: 10\n", text)
+        self.assertLess(sum(auto.LANE_SECONDS.values()), 10 * 60 - 120)
+        self.assertGreater(admission.DAY_MARGIN, timedelta(minutes=10))
         self.assertIn("if: ${{ github.event.pull_request.head.repo.id"
                       " == github.event.repository.id }}", text)
 
@@ -383,6 +483,15 @@ class DeadlineCases(unittest.TestCase):
                     relay._forward(b"{}")
                 self.assertEqual((relay.stop_reason, sent), ("deadline", []))
 
+    def test_the_clock_decides_even_if_the_timer_never_ran(self):
+        with patch.object(connection.threading, "Timer"):
+            late = connection._Deadline(None, time.monotonic() - 0.001)
+            with self.assertRaises(connection.ProbeError):
+                late.check()
+            self.assertTrue(late.expired)
+            connection._Deadline(None, time.monotonic() + 60).check()
+            connection._Deadline(None, None).check()
+
     def test_response_inside_the_deadline_is_returned_whole(self):
         with self.serve(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n"):
             relay = auto.BoundedGuidanceSender(live=True, api_key="k",
@@ -425,7 +534,7 @@ class WorkerCases(unittest.TestCase):
                 spawn_beat(beat)
                 signal.signal(signal.SIGTERM, signal.SIG_IGN)
                 time.sleep(12)
-            self.failed("alibaba", stuck, 2)
+            self.failed("alibaba", stuck, 5)
             size = beat.stat().st_size
             self.assertGreater(size, 0)
             time.sleep(0.5)

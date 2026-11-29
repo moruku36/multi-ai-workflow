@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -36,7 +37,7 @@ MAX_SOURCE = 65536  # Compatibility name; no caller may raise this via PR input.
 MAX_DIFF_BYTES = 65536
 MAX_SNAPSHOT_BYTES = 65536
 MAX_LANE_CALLS = MAX_CALLS
-LANE_SECONDS = {'alibaba': 175, 'cloudflare': 185}  # Worker killed; the job allows 480.
+LANE_SECONDS = {'alibaba': 175, 'cloudflare': 185}  # Worker killed; the job allows 600.
 LANE_GRACE = 5  # The lane stops itself this long before its worker is killed.
 MAX_OUTPUT_TOKENS = 2048
 _MAX_FAILURE_OUTPUT_BYTES = 262144
@@ -86,6 +87,11 @@ class BoundedReviewRelay(ReviewRelay):
             self.stop_reason = exc.reason
             raise
         response = super()._forward(body)
+        # Before rebuilding: the rebuilt reply is smaller than what was read.
+        if len(response) > connection.MAX_RESPONSE_BYTES:
+            self.halted = True
+            self.response_reason = 'malformed_response'
+            raise connection.ProbeError('response exceeds byte ceiling')
         # Observe before inherited ReviewRelay validation replaces the failure.
         observe_response_reason('alibaba', self, response)
         # --tools limits what the CLI advertises, not what it dispatches.
@@ -546,6 +552,37 @@ def reserve(repository, base, head):
     return check_id
 
 
+def require_current(repository, number, base, head):
+    review_admission.require_eligible(
+        api('GET', '/repos/' + repository + '/pulls/' + str(number)), repository, base, head)
+    review_admission.require_base_tip(api, repository, base)
+
+
+def save(path, value):
+    """Replace atomically: an interrupted run leaves the previous or the new file."""
+    partial = path.with_name(path.name + '.partial')
+    partial.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
+    os.replace(partial, path)
+
+
+def publish():
+    """Complete the Check, in a later step that runs only once the receipt is uploaded."""
+    path = Path(os.environ['RUNNER_TEMP']) / 'dual-review-publish.json'
+    if not path.exists():
+        return  # Nothing was reserved, or the outcome is unknown: the Check stays open.
+    row = json.loads(path.read_bytes())
+    title, conclusion = row['title'], row['conclusion']
+    try:
+        require_current(row['repository'], row['number'], row['base'], row['head'])
+    except Exception:
+        title, conclusion = 'STALE', 'failure'  # Moved, closed, retargeted or unreadable.
+    api('PATCH', '/repos/' + row['repository'] + '/check-runs/' + str(row['check_id']), {
+        'status': 'completed', 'conclusion': conclusion,
+        'output': {'title': title, 'summary': row['summary']}})
+    if conclusion == 'failure':
+        raise ValueError('review incomplete')
+
+
 def main():
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
     pr = event['pull_request']
@@ -559,11 +596,6 @@ def main():
     number = pr['number']
     if type(number) is not int:
         raise ValueError('invalid pull request number')
-
-    def require_current():
-        review_admission.require_eligible(
-            api('GET', '/repos/' + repository + '/pulls/' + str(number)), repository, base, head)
-        review_admission.require_base_tip(api, repository, base)
 
     output = Path(os.environ['RUNNER_TEMP']) / 'dual-review-results'
     output.mkdir(mode=0o700, exist_ok=False)
@@ -580,8 +612,8 @@ def main():
         binding, diff, snapshots = collect(ROOT, base, head)
         report.update(binding)
         require_guidance_fits(diff, snapshots)
-        require_current()
-        day = datetime.now(timezone.utc).strftime('%Y-%m-%d')
+        require_current(repository, number, base, head)
+        day = review_admission.require_day(datetime.now(timezone.utc))
         review_admission.require_daily_budget(api, repository, day)
         # Eligibility comes first; an attempted reservation may have persisted
         # even if its response is lost. Never continue or replay on failure.
@@ -591,13 +623,14 @@ def main():
         report['status'] = 'INCOMPLETE'
         for lane in ('alibaba', 'cloudflare'):
             try:
-                require_current()
+                require_current(repository, number, base, head)
+                review_admission.require_same_day(datetime.now(timezone.utc), day)
             except Exception:
                 report['lanes'][lane] = {'status': 'NOT_STARTED', **binding}
                 continue  # Never spend on a pull request that moved or cannot be re-read.
             end = time.monotonic() + LANE_SECONDS[lane]
             report['lanes'][lane] = {'status': 'OUTCOME_UNKNOWN', **binding}
-            (output / 'receipt.json').write_text(json.dumps(report))
+            save(output / 'receipt.json', report)
             try:
                 result = supervise(lane, lambda: (
                     alibaba(Path(os.environ['OCR_BINARY']), snapshots,
@@ -616,26 +649,28 @@ def main():
         count = sum(len(r.get('findings', [])) for r in report['lanes'].values())
         gaps = sum(len(r.get('unresolved', [])) for r in report['lanes'].values())
         try:
-            require_current()
+            require_current(repository, number, base, head)
             stale = False
         except Exception:
             stale = True  # Moved, closed, retargeted or unreadable: never a success.
         report['status'] = 'STALE' if stale else 'BOTH_RECORDED_NOT_ACCEPTED' if completed else 'INCOMPLETE'
         conclusion = 'failure' if stale or not completed else 'action_required' if count or gaps else 'success'
-        api('PATCH', '/repos/' + repository + '/check-runs/' + str(check_id), {
-            'status': 'completed', 'conclusion': conclusion, 'output': {
-                'title': report['status'], 'summary':
-                f'Findings: {count}; validation gaps: {gaps}. Read the receipt artifact. '
-                'Partial source-only coverage; builder independence not checked; human review required. No merge authorization.'}})
+        save(output / 'receipt.json', report)
+        save(Path(os.environ['RUNNER_TEMP']) / 'dual-review-publish.json', {
+            'repository': repository, 'number': number, 'base': base, 'head': head,
+            'check_id': check_id, 'conclusion': conclusion, 'title': report['status'], 'summary':
+            f'Findings: {count}; validation gaps: {gaps}. Read the receipt artifact. Point-in-time '
+            'evidence for this base and head. Partial source-only coverage; builder independence '
+            'not checked; human review required. No merge authorization.'})
         if stale or not completed:
             raise ValueError('review incomplete')
     finally:
-        (output / 'receipt.json').write_text(json.dumps(report, ensure_ascii=False, indent=2))
+        save(output / 'receipt.json', report)
 
 
 if __name__ == '__main__':
     try:
-        main()
+        publish() if sys.argv[1:] == ['publish'] else main()
     except Exception:
         print('Review blocked or outcome unknown. Inspect receipt/check; do not blindly rerun.')
         raise SystemExit(1)
