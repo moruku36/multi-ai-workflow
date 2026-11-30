@@ -11,6 +11,8 @@
 - After an OpenAI Codex post-merge review, hardened the automatic review before re-enabling it: same-repository PRs only, at most 6 reservations per UTC day, complete lookup and readback, control-path rejection, rebuilt provider replies, early size check and killable lane workers. Limits are stated in the guide; none is accepted live. Recorded the open gate and hub findings.
 - Raised the automatic review limit from 6 to 30 reservations per UTC day (owner decision).
 - Moved the automatic review from `pull_request_target` to a credential-free signal and a `workflow_run` controller on main. Each delivered run shows `dual-review-run` on the PR; drafts and bots are not reviewed. Canaries with no provider call observed event delivery, the disabled switch and a preflight rejection.
+- Made reviews of several files finish within the eight attempts: the relay answers the pinned CLI's grouping question locally. Measured with the real CLI against a simulation; no provider was called.
+- Kept the signed one-shot envelope out of logs, stopped a signed request without its flag from becoming a recurring run, and linked the run log from `dual-review-run`.
 - Added [operations and the verification record](docs/review-operations.md). No paid call, GitHub write, activation, merge or protection change.
 
 ## 2026-11-08
