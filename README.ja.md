@@ -29,9 +29,10 @@ flowchart LR
     P --> C["稼働中<br/>offline CI"]
     R --> M["人がmergeを判断"]
     C --> M
-    Q["ほかのrepoのPR"] -.-> H["停止中<br/>中央hub"]
+    Q["Appを入れた<br/>ほかの公開repo"] -.-> H["停止中<br/>中央hub"]
     Q -.-> B["停止中<br/>対象台帳・保護監査"]
-    H -.-> G["停止中<br/>shadow gate（参考表示）"]
+    Q -. "登録したrepoだけ" .-> G["停止中<br/>shadow gate（参考表示）"]
+    H -. "receipt" .-> G
     G -.-> M
     E["未実装<br/>webhook"] -.-> H
     L["未実装<br/>merge時の強制"] -.-> M
@@ -44,7 +45,7 @@ flowchart LR
     class E,L,F none
 ```
 
-テキスト版：このrepoで動いているのは自動レビューとoffline CIです。中央hub、対象台帳・保護監査、shadow gateはsourceがありますが停止中です。webhook、merge時の強制、自動の修正handoffは未実装です。mergeは方針として必ず人が判断します。2026-11-30時点の状態です。
+テキスト版：このrepoで動いているのは自動レビューとoffline CIです。ほかの公開repo向けの3つはsourceがありますが停止中で、それぞれ対象が違います。中央hubは、同じrepoから既定branchへのReadyのPRのうち、cutoff後に更新されたものをレビューします。対象台帳・保護監査は、installationの一覧を作り、対象repoを監査し、hubが除くものも含めてopen PRを分類します。shadow gateは、明示的に登録したrepoだけを見て、同じrepoから既定branchへのPRに結果を表示します。hubのreceiptは証拠として読み、ない場合はその旨を示します。webhook、merge時の強制、自動の修正handoffは未実装です。mergeは方針として必ず人が判断します。2026-11-30時点の状態です。
 
 ### PR 1件の流れ
 
@@ -52,18 +53,18 @@ flowchart LR
 flowchart TD
     P["PRを作成・push・再open<br/>またはReadyにする"] --> S{{"人のアカウント、Ready、<br/>同じrepo、base main？"}}
     S -- いいえ --> N["レビューしない<br/>provider呼出しなし"]
-    S -- はい --> V{{"スイッチon、mainに追従、<br/>path・サイズが対応範囲、<br/>1日の上限に未到達？"}}
+    S -- はい --> V{{"スイッチon、通知・鍵・<br/>path・サイズが有効、<br/>PRとbaseに変化なし、<br/>1日の上限に未到達？"}}
     V -- いいえ --> X["dual-review-runが失敗<br/>provider呼出しなし"]
-    V -- はい --> B["baseとheadを予約<br/>ここから有料"]
-    B --> A["先：バグ側<br/>Xiaomi、最大8試行"]
-    A --> T["後：セキュリティ側<br/>OpenAI、最大1試行"]
+    V -- はい --> B["baseとheadを予約<br/>それ自体は課金ではない"]
+    B -- "PRと日付を再確認" --> A["先：バグ側<br/>Xiaomi、最大8試行<br/>課金され得る"]
+    A -- "PRと日付を再確認" --> T["後：セキュリティ側<br/>OpenAI、最大1試行<br/>課金され得る"]
     T --> K["dual-review-receipt Check"]
     K --> H{{"人が指摘を判断"}}
-    H -- "直してpush（再課金）" --> P
+    H -- "直してpush" --> P
     H -- 受け入れる --> M["人がmergeを許可"]
 ```
 
-テキスト版：対象は、人のアカウントがこのrepo内から`main`へ出したReadyのPRだけです。課金の前に、スイッチ、mainへの追従、path、サイズ、1日の上限を確認します。その後、そのbaseとheadだけの予約を1件作り（再実行しません）、2系統を順番に動かして、結果をCheckに表示します。片方が失敗しても、もう片方は動き、結果は失敗になります。pushするたびに新しい有料レビューになります。[上限の全文](docs/automatic-dual-review.ja.md#呼出し上限と再試行)。
+テキスト版：対象は、人のアカウントがこのrepo内から`main`へ出したReadyのPRだけです。予約の前に、スイッチ、初回の通知であること、固定版のCLIとskill、鍵、path、sourceと要求のサイズ、PRに変化がないこと、記録されたbaseが現在の`main`の先頭であること、1日の上限を確認します。記録されたbaseは、headがその先頭を含むことまでは示しません。レビューするのはmerge-base以降の変更です。その後、そのbaseとheadだけの予約を1件作ります（再実行しません）。予約はCheckと台帳の記録です。1日30件の枠を1つ使いますが、それ自体は課金ではありません。課金され得るのはproviderへの各試行で、失敗した試行も含みます。2系統は順番に動きます。それぞれの前にPRとUTCの日付を再確認し、合わなければそのlaneを始めません。先のlaneの失敗だけでは、後のlaneは止まりません。失敗、未開始、古くなったlaneがあれば、結果は失敗です。新しいpushは、受け付けられれば、課金され得る別のレビューになります。[上限の全文](docs/automatic-dual-review.ja.md#呼出し上限と再試行)。
 
 ### コードと鍵の行き先
 
@@ -74,7 +75,7 @@ flowchart LR
     end
     subgraph T["mainのコードが動く"]
         C["レビューのcontroller<br/>読むだけで、<br/>実行しない"]
-        K["providerの鍵<br/>lane workerごとに1つ"]
+        K["2社の鍵<br/>各lane workerは<br/>1つだけ残す"]
         O["Checkとreceipt<br/>repoを見られる人に公開"]
     end
     subgraph Y["PRのコードが動く"]
@@ -87,14 +88,14 @@ flowchart LR
     D --> C
     D --> I
     K --> C
-    C <-- "source／指摘" --> XA
-    C <-- "source／指摘" --> XB
+    C <-- "変更ファイル／<br/>指摘" --> XA
+    C <-- "差分・変更ファイル・guidance／<br/>指摘・不足" --> XB
     C --> O
     O --> H["人<br/>指摘を判断し、<br/>mergeを許可"]
     I --> H
 ```
 
-テキスト版：レビューのcontrollerは`main`のもので、変更ファイルをデータとして読み、実行しません。変更されたsourceは外部の2社へ送られ、返るのは指摘だけです。offline CIは、読取り専用tokenで、providerの鍵なしにPRのコードを実行します。providerもworkflowも承認やmergeはできません。このrepoへ書き込める人は信頼する前提で、上限は事故と外部の人に備えるものです。
+テキスト版：レビューのcontrollerは`main`のもので、変更ファイルをデータとして読み、実行しません。Xiaomiへは、固定版CLIが変更ファイルの前後のsnapshotから作る、上限つきの要求を送ります。OpenAIへは、差分、snapshot、固定版のguidanceを送り、指摘と検証の不足が返ります。controllerのstepは2社の鍵を持ち、各lane workerは他方の鍵とGitHub tokenを環境変数から除きます。CLIが受け取るのはloopback用のtokenだけです。offline CIは、読取り専用tokenで、providerの鍵なしにPRのコードを実行します。providerもworkflowも承認やmergeはできません。このrepoへ書き込める人は信頼する前提で、上限は事故と外部の人に備えるものです。
 
 ## 読み方
 

@@ -30,9 +30,10 @@ flowchart LR
     P --> C["RUNNING<br/>Offline CI"]
     R --> M["Human decides the merge"]
     C --> M
-    Q["Pull requests in other repositories"] -.-> H["OFF<br/>Central hub"]
+    Q["Other public repositories<br/>with the App installed"] -.-> H["OFF<br/>Central hub"]
     Q -.-> B["OFF<br/>Coverage ledger and protection audit"]
-    H -.-> G["OFF<br/>Shadow gate (advisory)"]
+    Q -. "enrolled only" .-> G["OFF<br/>Shadow gate (advisory)"]
+    H -. "receipts" .-> G
     G -.-> M
     E["NOT BUILT<br/>Webhook"] -.-> H
     L["NOT BUILT<br/>Merge-time enforcement"] -.-> M
@@ -45,7 +46,7 @@ flowchart LR
     class E,L,F none
 ```
 
-Text version: the automatic review and the offline CI run for this repository. The central hub, the coverage ledger with its protection audit, and the shadow gate exist in source but are off. The webhook, merge-time enforcement and automatic fix handoff are not built. A human decides every merge by policy. State as of 2026-11-30.
+Text version: the automatic review and the offline CI run for this repository. Three parts for other public repositories exist in source but are off, each with its own scope. The central hub would review ready pull requests from the same repository to the default branch that changed after its cutoff. The coverage ledger and protection audit would list the installation, audit the eligible repositories and classify their open pull requests, including those the hub excludes. The shadow gate would look only at explicitly enrolled repositories, publish on same-repository pull requests to the default branch, and read hub receipts as evidence, reporting when there is none. The webhook, merge-time enforcement and automatic fix handoff are not built. A human decides every merge by policy. State as of 2026-11-30.
 
 ### One pull request, step by step
 
@@ -53,18 +54,18 @@ Text version: the automatic review and the offline CI run for this repository. T
 flowchart TD
     P["PR opened, pushed,<br/>reopened or marked ready"] --> S{{"Human author, ready,<br/>this repository, base main?"}}
     S -- no --> N["Not reviewed<br/>no provider call"]
-    S -- yes --> V{{"Switch on, up to date,<br/>paths and size supported,<br/>daily limit not reached?"}}
+    S -- yes --> V{{"Switch on, signal, keys,<br/>paths and sizes valid,<br/>PR and base unchanged,<br/>daily limit not reached?"}}
     V -- no --> X["dual-review-run fails<br/>no provider call"]
-    V -- yes --> B["Reserve this base and head<br/>paid from here"]
-    B --> A["First: bug lane<br/>Xiaomi, at most 8 attempts"]
-    A --> T["Then: security lane<br/>OpenAI, at most 1 attempt"]
+    V -- yes --> B["Reserve this base and head<br/>not itself a charge"]
+    B -- "re-check PR and day" --> A["First: bug lane<br/>Xiaomi, at most 8 attempts<br/>may be billed"]
+    A -- "re-check PR and day" --> T["Then: security lane<br/>OpenAI, at most 1 attempt<br/>may be billed"]
     T --> K["dual-review-receipt Check"]
     K --> H{{"Human judges findings"}}
-    H -- "fix, push, pay again" --> P
+    H -- "fix and push" --> P
     H -- accept --> M["Human authorizes the merge"]
 ```
 
-Text version: only a ready pull request by a human account in this repository, against `main`, is considered. A switch, freshness, paths, size and the daily limit are checked before anything is paid. One reservation, never replayed, is then made for that exact base and head; the two lanes run one after the other, and the result appears as a Check. If one lane fails, the other still runs and the result is a failure. Each new push is a new paid review. [Limits in full](docs/automatic-dual-review.md#resource-and-retry-limits).
+Text version: only a ready pull request by a human account in this repository, against `main`, is considered. Before reserving, the run checks the switch, the first-attempt signal, the pinned CLI and skill, the keys, the paths, the source and request sizes, that the PR is unchanged, that its recorded base is the current tip of `main`, and the daily limit. The recorded base does not prove that the head contains that tip; the review covers the changes since the merge base. One reservation, never replayed, is then made for that exact base and head. A reservation is a Check and a ledger entry. It uses one of the day's 30 places but is not itself a charge; every provider attempt may be billed, even a failed one. The lanes run one after the other. Before each, the PR and the UTC day are checked again, and a lane whose check fails is not started. A failure of the first lane does not itself stop the second. A failed, unstarted or stale lane makes the result a failure. A new push can start another billable review if it is admitted. [Limits in full](docs/automatic-dual-review.md#resource-and-retry-limits).
 
 ### Where code and keys go
 
@@ -75,7 +76,7 @@ flowchart LR
     end
     subgraph T["Runs code from main"]
         C["Review controller<br/>reads files,<br/>never runs them"]
-        K["Provider keys<br/>one per lane worker"]
+        K["Both provider keys<br/>each lane worker keeps one"]
         O["Checks and receipt<br/>repository-visible"]
     end
     subgraph Y["Runs the PR code"]
@@ -88,14 +89,14 @@ flowchart LR
     D --> C
     D --> I
     K --> C
-    C <-- "source / findings" --> XA
-    C <-- "source / findings" --> XB
+    C <-- "changed files /<br/>findings" --> XA
+    C <-- "diff, changed files, guidance /<br/>findings, gaps" --> XB
     C --> O
     O --> H["Human<br/>judges findings,<br/>authorizes the merge"]
     I --> H
 ```
 
-Text version: the review controller comes from `main`, reads the changed files as data and never runs them. Changed source is sent to two external providers, which return findings only. Offline CI does run the pull request's code, with a read-only token and no provider keys. Neither provider nor the workflow can approve or merge. Anyone who can write to this repository is trusted; the limits guard against accidents and outsiders.
+Text version: the review controller comes from `main`, reads the changed files as data and never runs them. Xiaomi receives bounded requests that the pinned CLI builds from before and after snapshots of the changed files. OpenAI receives the diff, the snapshots and the pinned guidance, and returns findings and validation gaps. The controller step holds both provider keys; each lane worker removes the other key and the GitHub token from its environment, and the CLI gets only a loopback token. Offline CI does run the pull request's code, with a read-only token and no provider keys. Neither provider nor the workflow can approve or merge. Anyone who can write to this repository is trusted; the limits guard against accidents and outsiders.
 
 ## Choose a reading path
 

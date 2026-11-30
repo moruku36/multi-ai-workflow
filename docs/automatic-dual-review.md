@@ -100,7 +100,8 @@ automatically replayed, even after partial failure. Reruns of this version never
 the marker is read back before any call. The PR is read again before reserving and
 before each lane; if it moved, closed or fell behind main, unsent lanes are `NOT_STARTED`.
 These are point-in-time reads: a change after the last one is found only at the end, and
-the result is `STALE`. A PR behind main stops before spending; update it first. The
+the result is `STALE`. "Behind main" means that the base recorded in the PR is not the current tip of main. Such a PR
+stops before spending; update it first. The check does not prove that the head contains that tip. The
 no-replay guarantee lasts as long as GitHub retains the Check and lists it. A lost
 reservation response, interruption or unknown model result requires manual
 reconciliation; do not erase the marker or blindly rerun. New head/base pairs
