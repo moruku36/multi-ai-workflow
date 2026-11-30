@@ -81,7 +81,8 @@ the fixed hub repository/main. Its existing workflow-wide concurrency group is
 central-review-hub with cancel-in-progress=false. One-shot is an optional
 workflow_dispatch input pair in the SAME job: one_shot=true plus one_shot_envelope. The launcher
 reads the envelope from the event file only, because the runner logs step environments and expanded
-job conditions. Dispatch inputs may still be visible to people with access to the run. It is not a second
+job conditions. An envelope without one_shot=true stops the run; it never becomes a recurring one.
+Dispatch inputs may still be visible to people with access to the run. It is not a second
 launcher, separate lock, local paid command, enabled-flag override or scheduler.
 Recurring activation flags retain their disabled defaults.
 
