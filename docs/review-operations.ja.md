@@ -126,6 +126,16 @@ PRのhead）。以下の修正はいずれもliveで未受入で、hubとgateは
 - **HUB-1（important、sourceで修正済み）：** 署名済みone-shot envelopeをstepの環境変数で渡しており、runnerがログへ
   出していた。event fileから読み、jobの条件には別のflagを使うよう変更した。
 
+OpenAI Codex（`gpt-6.2-sol`）による#86の独立確認（2026-11-30、最後は`540c419`、SAFE AFTER FIXES）。
+所有者はHUB-R3Aを受け入れ、そのrevisionをmergeした：
+
+- **GATE-R4（sourceで修正済み）：** 専用CI Appの成功を名前・App・headだけで数えており、別のPRやbaseのものでもあり得た。
+  policyの`commit_attestation`を必要とするよう変更した。
+- **HUB-R3A（low、未解決、制限として受入）：** 形式は正しいが値が誤っている`APP_INSTALLATION_MASK`は検出できない。
+  さらにtokenの要求が失敗すると、token actionが実際のinstallation IDをログへ出し得る。
+- **HUB-R5（low、可能性、未解決）：** 定期レビューの対象判定はPRの`updated_at`を使う。外部の人のコメントで値が進むなら、
+  古いPRが予約を消費し得る。定期レビューの有効化前に確認する。
+
 ## 4. 有効化の順序（所有者の操作）
 
 各段階の結果を確認してから次へ進みます。前段の成功は次段の許可ではありません。
@@ -136,7 +146,7 @@ PRのhead）。以下の修正はいずれもliveで未受入で、hubとgateは
    `main`宛てPRの作成とpushは既存の自動レビュー（**有料**）を起動する。
 2. **observe（無料）**：Actions variable `CENTRAL_REVIEW_OBSERVE=true`を設定し、手動dispatch。
    先にAppのinstallation IDをActions secret `APP_INSTALLATION_MASK`へ登録する。認証情報ではないが、token actionがログへ
-   出し得るため、登録済みsecretを伏せるrunnerの機能を使う。未登録またはdebugログ有効なら、3つのjobはtokenを要求する前に
+   出し得るため、登録済みsecretを伏せるrunnerの機能を使う。未登録またはstep debugログ有効なら、3つのjobはtokenを要求する前に
    停止する。誤った値は検出できないため、installationの設定ページから写す。
    `status: COMPLETE`と件数を確認する。これでApp権限とinstallation範囲も確かめられる。
 3. **単発レビュー（有料、最大9 HTTP試行）**：`config/central-one-shot-trust.json`へ公開鍵を登録し、

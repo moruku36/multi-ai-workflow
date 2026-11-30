@@ -5,6 +5,9 @@
 > **2026-11-30 update (source, not accepted):** the security lane now executes on OpenAI `gpt-6.1-terra`. It also
 > needs the `OPENAI_API_KEY` secret; if either key is missing, the run stops before reserving.
 > [Reviewer contract](review-operations.md#reviewer-contract). Same-provider and MiMo statements below are dated records.
+>
+> **Later on 2026-11-30:** this version was activated. As of #88, all seven reservations of that day completed both
+> lanes, each with findings or gaps. Review quality, the daily stop and the deadline kill are not accepted live.
 
 ## Current state — 2026-11-12
 
@@ -45,6 +48,7 @@ includes `.github/`: such PRs need another independent review.
 
 As of 2026-11-30 this version is not activated here; the activation described above
 was of the earlier version. Live acceptance of this version remains outstanding.
+(Written before the activation noted at the top.)
 
 1. Review and merge the implementation. The workflow uses the version on main;
    it cannot validate itself on its installation PR.
@@ -96,11 +100,12 @@ automatically replayed, even after partial failure. Reruns of this version never
 the marker is read back before any call. The PR is read again before reserving and
 before each lane; if it moved, closed or fell behind main, unsent lanes are `NOT_STARTED`.
 These are point-in-time reads: a change after the last one is found only at the end, and
-the result is `STALE`. A PR behind main stops before spending; update it first. The
+the result is `STALE`. "Behind main" means that the base recorded in the PR is not the current tip of main. Such a PR
+stops before spending; update it first. The check does not prove that the head contains that tip. The
 no-replay guarantee lasts as long as GitHub retains the Check and lists it. A lost
 reservation response, interruption or unknown model result requires manual
-reconciliation; do not erase the marker or blindly rerun. New head/base pairs
-are new billable reviews. GitHub may coalesce pending concurrency jobs during
+reconciliation; do not erase the marker or blindly rerun. A new head/base pair
+gets its own reservation if admitted; only provider attempts may be billed. GitHub may coalesce pending concurrency jobs during
 rapid updates; only the latest surviving head is guaranteed to be scheduled,
 not every transient commit. Base-only branch movement does not itself trigger
 a run; update the PR to obtain a fresh binding.
