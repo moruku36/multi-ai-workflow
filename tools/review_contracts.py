@@ -19,6 +19,8 @@ SHA = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 ACTIONS_APP = 15368  # GitHub Actions: every workflow in a repository shares this App.
 WORKFLOW = re.compile(r"\.github/workflows/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.ya?ml\Z")
+# Checks this system publishes itself. None of them can be evidence of separate CI.
+OWN_CHECKS = frozenset((GATE, "dual-review-receipt", "dual-review-run", "central-review-reservation-v1"))
 NAME = re.compile(re.escape(OWNER) + r"/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\Z")
 
 # Internal state -> (Check status, conclusion). success, neutral and skipped never appear:
@@ -86,7 +88,7 @@ def validate_policy(policy):
             require(type(check) is dict and set(check) == {"name", "app_id", "workflow_path"})
             name = check["name"]
             require(type(name) is str and 0 < len(name) <= 200 and name.isprintable()
-                    and name != GATE and name not in seen)
+                    and name not in OWN_CHECKS and name not in seen)
             seen.add(name)
             positive(check["app_id"])
             # Actions Checks need the exact workflow; a dedicated App is its own attester.
@@ -126,6 +128,48 @@ def enrolled(policy, full_name):
         if row["full_name"].lower() == full_name.lower():
             return row
     return None
+
+
+def pinned_to_base(text, branch):
+    """True only if this workflow file plainly limits pull_request runs to one base branch.
+
+    Deliberately not a YAML parser: one literal block form is accepted and anything else
+    (quoted or duplicate keys, anchors, flow style, extra documents) is not proof.
+    """
+    if type(text) is not str or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}", branch):
+        return False
+    lines = text.replace("\r\n", "\n").split("\n")
+    if "\t" in text or "\r" in text.replace("\r\n", "") or any(
+            line.startswith(("---", "...", "%", "?", "'", '"')) for line in lines):
+        return False
+    starts = [i for i, line in enumerate(lines) if re.match(r"(on|true|On|ON)\s*:", line)]
+    if len(starts) != 1 or lines[starts[0]] != "on:":
+        return False
+    block = []
+    for line in lines[starts[0] + 1:]:
+        if line and not line.startswith((" ", "#")):
+            break
+        if line.strip() and not line.lstrip().startswith("#"):
+            block.append(line)
+    if any(re.search(r"[&*!{}<>|?'\"]", line) for line in block):
+        return False
+    keys = [i for i, line in enumerate(block) if re.match(r" *pull_request\s*:", line)]
+    if len(keys) != 1 or block[keys[0]] != "  pull_request:":
+        return False
+    body = []
+    for line in block[keys[0] + 1:]:
+        if not line.startswith("    "):
+            break
+        body.append(line)
+    branches = [line for line in body if re.match(r" *branches", line)]
+    types = [line for line in body if re.match(r" *types", line)]
+    if branches != [f"    branches: [{branch}]"] or len(types) > 1:
+        return False
+    if types:
+        # Opening and pushing must both start a run, or an older one could stand alone.
+        found = re.fullmatch(r"    types: \[([a-z_, ]+)\]", types[0])
+        return found is not None and {"opened", "synchronize"} <= set(found[1].replace(" ", "").split(","))
+    return True
 
 
 def policy_digest(policy, full_name):

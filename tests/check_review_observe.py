@@ -44,7 +44,7 @@ def enrollment(name, identity):
 RULES = [
     {"type": "required_status_checks", "parameters": {
         "strict_required_status_checks_policy": True,
-        "required_status_checks": [{"context": GATE, "integration_id": APP}]}},
+        "required_status_checks": [{"context": "unit tests", "integration_id": APP}]}},
     {"type": "pull_request", "parameters": {
         "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True,
         "require_last_push_approval": True}},
@@ -135,24 +135,25 @@ class ObserveCases(unittest.TestCase):
 
 class ProtectionCases(unittest.TestCase):
     def test_each_missing_requirement_is_reported(self):
-        self.assertEqual(protection.audit(RULES, app_id=APP)["missing"], [])
-        self.assertEqual(protection.audit([], app_id=APP)["missing"],
-                         list(protection.REQUIREMENTS))
-        for app in (APP + 1, None):
-            self.assertIn("gate_source_pinned",
-                          protection.audit(self.pinned(app), app_id=APP)["missing"])
-        self.assertFalse(protection.audit(RULES, app_id=APP)["protection_verified"])
+        self.assertEqual(protection.audit(RULES)["missing"], [])
+        self.assertEqual(protection.audit([])["missing"],
+                         [n for n in protection.REQUIREMENTS if n != "shadow_gate_not_required"])
+        self.assertFalse(protection.audit(RULES)["protection_verified"])
 
-    def pinned(self, app):
-        return [{"type": "required_status_checks", "parameters": {
-            "required_status_checks": [{"context": GATE, "integration_id": app}]}}]
+    def test_requiring_the_shadow_gate_is_reported_as_a_defect(self):
+        for app in (APP, APP + 1, None):
+            rules = RULES + [{"type": "required_status_checks", "parameters": {
+                "required_status_checks": [{"context": GATE, "integration_id": app}]}}]
+            result = protection.audit(rules)
+            self.assertEqual(result["missing"], ["shadow_gate_not_required"])
+            self.assertFalse(result["rules_complete"])
 
     def test_malformed_or_truncated_rules_raise(self):
         for rules in (None, {}, [1], [{"type": 1}], [{"type": "deletion", "parameters": 1}],
                       [{"type": "required_status_checks", "parameters": {}}],
                       [{"type": "deletion"}] * protection.MAX_RULES):
             with self.assertRaises(Exception):
-                protection.audit(rules, app_id=APP)
+                protection.audit(rules)
 
 
 class EntryCases(unittest.TestCase):

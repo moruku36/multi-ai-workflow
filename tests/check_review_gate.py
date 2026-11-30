@@ -1,6 +1,7 @@
 """Offline cases for the aggregate gate. No network, provider or target code."""
 from copy import deepcopy
 from datetime import timedelta
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -20,6 +21,17 @@ BASE, HEAD, CONTROLLER = "a" * 40, "b" * 40, "9" * 40
 REPO = contracts.OWNER + "/sample-project"
 APP, CI_APP, OTHER_CI = 77, contracts.ACTIONS_APP, 901
 PATH = ".github/workflows/tests.yml"
+PINNED = """name: Tests
+
+# Comment
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+"""
 LIMITS = support.load_config()["limits"]
 
 
@@ -85,7 +97,7 @@ def labels(*names):
 
 def pull(number=7, head=HEAD, base=BASE, **changes):
     return {"number": number, "state": "open", "draft": False,
-            "labels": labels("builder:anthropic", "bug"),
+            "labels": labels("builder:anthropic", "bug"), "created_at": "2030-01-02T10:00:00Z",
             "base": {"sha": base, "ref": "main"},
             "head": {"sha": head, "ref": "feature", "repo": {"full_name": REPO}}, **changes}
 
@@ -98,7 +110,7 @@ def evaluate(rules=None, receipts=None, ci=None, pr=None, merge_base=BASE, base=
         rows_by_name={"unit tests": [ci_row()] if ci is None else ci},
         receipts=[receipt_row(receipt(rules))] if receipts is None else receipts,
         app_id=APP, installation_id=100, controller_sha=CONTROLLER, now=NOW,
-        **{"definitions_unchanged": True, **changes})
+        **{"definitions_unchanged": True, "base_pinned": {PATH}, "retargeted": False, **changes})
 
 
 class DecisionCases(unittest.TestCase):
@@ -184,11 +196,20 @@ class DecisionCases(unittest.TestCase):
         for value in (False, None, 1):
             self.check(evaluate(definitions_unchanged=value), "manual_required",
                        "ci_definition_changed")
+        for value in (set(), {".github/workflows/other.yml"}):
+            self.check(evaluate(base_pinned=value), "manual_required", "ci_base_not_pinned")
+        for value in (True, None, 0):
+            self.check(evaluate(retargeted=value), "manual_required",
+                       "pull_request_retargeted_or_unknown")
         dedicated = policy(required_checks=[{"name": "unit tests", "app_id": OTHER_CI,
                                              "workflow_path": None}])
         row = ci_row(app=OTHER_CI)
         del row["trusted_run"]
-        self.check(evaluate(dedicated, ci=[row], definitions_unchanged=False), "pass")
+        self.check(evaluate(dedicated, ci=[row], definitions_unchanged=False, base_pinned=set(),
+                            retargeted=True), "pass")
+        # The App that publishes the reviews is not a separate CI.
+        own = policy(required_checks=[{"name": "unit tests", "app_id": APP, "workflow_path": None}])
+        self.check(evaluate(own, ci=[ci_row(app=APP)]), "manual_required", "ci_is_this_app")
 
     def test_receipt_check_must_agree_with_its_own_body(self):
         for conclusion in ("failure", "action_required", "neutral", "cancelled", None):
@@ -290,7 +311,8 @@ class ContractCases(unittest.TestCase):
                        {"minimum_reviewer_providers": 0}, {"minimum_independent_reviewers": 3},
                        {"builder_provider": "anthropic"},
                        *({"required_checks": value} for value in (
-                           [{"name": contracts.GATE, "app_id": 1, "workflow_path": None}],
+                           *([{"name": name, "app_id": 1, "workflow_path": None}] for name in (
+                               contracts.GATE, support.RECEIPT, support.LEDGER, "dual-review-run")),
                            [{"name": "a", "app_id": 1, "workflow_path": None}] * 2,
                            [{"name": "a", "app_id": 1}],
                            [{"name": "a", "app_id": 1, "workflow_path": PATH}],
@@ -304,6 +326,49 @@ class ContractCases(unittest.TestCase):
         with self.assertRaises(contracts.ContractError):
             contracts.validate_policy({"schema_version": 1, "gate_mode": "enforce",
                                        "repositories": []})
+
+    def test_workflow_is_pinned_only_in_the_plain_literal_form(self):
+        pinned = contracts.pinned_to_base
+        line, types = "    branches: [main]\n", "    types: [opened, synchronize, reopened]\n"
+        for text in (PINNED, PINNED.replace("\n", "\r\n"), PINNED.replace(types, ""),
+                     PINNED.replace(types, "    types: [synchronize, opened]\n"),
+                     PINNED.replace("  pull_request:", "  workflow_dispatch:\n  pull_request:"),
+                     PINNED.replace(line, "    # note\n" + line)):
+            self.assertTrue(pinned(text, "main"), text)
+        real = (Path(__file__).resolve().parents[1] / ".github/workflows/hub-offline.yml")
+        self.assertTrue(pinned(real.read_text(encoding="utf-8"), "main"))
+        changes = (
+            (line, ""), (line, "    branches: [release]\n"), (line, "    branches: [main, release]\n"),
+            (line, "    branches: ['main']\n"), (line, "    branches: [ma*]\n"), (line, line + line),
+            (line, "    branches:\n      - main\n"), (line, "    branches-ignore: [release]\n"),
+            (line, line + "    branches-ignore: [x]\n"), (line, "   branches: [main]\n"),
+            (line, "      branches: [main]\n"), (line, "    branches: [main] # x\n"),
+            (types, "    types: [opened]\n"), (types, "    types: [synchronize]\n"),
+            (types, "    types: [labeled]\n"), (types, types + types), (types, "    types: opened\n"),
+            ("  pull_request:\n", "  pull_request_target:\n"),
+            ("  pull_request:\n", "  pull_request:\n  pull_request:\n"),
+            ("  pull_request:\n", "  'pull_request':\n"), ("  pull_request:\n", "  pull_request: &a\n"),
+            ("  pull_request:\n", "   pull_request:\n"), ("on:\n", "on: pull_request\n"),
+            ("on:\n", "'on':\n"), ("on:\n", "on: \n"), ("on:\n", "on: {}\n"),
+            ("on:\n", "true:\n"), ("on:\n", "on:\non:\n"), ("name: Tests\n", "name: Tests\n---\n"),
+            ("name: Tests\n", '"on":\n  pull_request:\nname: Tests\n'),
+            ("name: Tests\n", "true: [pull_request]\nname: Tests\n"),
+            ("name: Tests\n", "? on\n: pull_request\nname: Tests\n"),
+            ("permissions:\n", "on:\n  pull_request:\npermissions:\n"),
+            ("    types", "\ttypes"), ("  pull_request:\n", "  <<: x\n  pull_request:\n"))
+        for old, new in changes:
+            text = PINNED.replace(old, new, 1)
+            self.assertNotEqual(text, PINNED)
+            self.assertFalse(pinned(text, "main"), text)
+        # Another event's filter is not the pull_request filter.
+        for event in ("push", "workflow_dispatch"):
+            text = PINNED.replace(line, "").replace(types, types + f"  {event}:\n" + line)
+            self.assertFalse(pinned(text, "main"), text)
+        self.assertTrue(pinned(PINNED.replace(types, types + "  push:\n" + line), "main"))
+        for text in ("", None, b"x", PINNED.replace("\n", "\r")):
+            self.assertFalse(pinned(text, "main"))
+        for branch in ("trunk", "ma*", "", "main]", "main\n", "[main"):
+            self.assertFalse(pinned(PINNED, branch))
 
     def test_identity_and_manifest_are_deterministic_and_sensitive(self):
         values = dict(installation_id=1, repository_id=2, pr_number=3, head_sha=HEAD,
@@ -336,7 +401,11 @@ class FakeGitHub:
         self.trees = {BASE: "5" * 40, HEAD: "5" * 40}
         self.runs = {60: [{"id": 70, "path": PATH, "event": "pull_request", "head_sha": HEAD,
                            "status": "completed", "repository": {"id": 200},
-                           "head_repository": {"id": 200}}]}
+                           "head_repository": {"id": 200}, "head_branch": "feature",
+                           "created_at": "2030-01-02T10:00:00Z"}]}
+        self.workflow = {"type": "file", "path": PATH, "encoding": "base64",
+                         "content": base64.encodebytes(PINNED.encode()).decode()}
+        self.events, self.more_events = [{"event": "labeled"}], False
         self.jobs = {70: [{"id": 10, "name": "unit tests", "head_sha": HEAD,
                            "status": "completed", "conclusion": "success"}]}
         self.partial = None
@@ -357,6 +426,11 @@ class FakeGitHub:
         if suffix.startswith("/check-runs/"):
             return deepcopy(next(w for w in self.writes if str(w["id"]) == suffix[12:])), False
         query = parse_qs(parsed.query)
+        if suffix == "/contents/" + PATH:
+            assert query["ref"] == [self.tip]
+            return deepcopy(self.workflow), False
+        if re.fullmatch(r"/issues/[0-9]+/events", suffix):
+            return deepcopy(self.events), self.more_events
         if suffix.startswith("/git/trees/"):
             tree = self.trees.get(suffix[11:])
             entries = [{"path": "src", "type": "tree", "sha": "6" * 40}]
@@ -445,7 +519,8 @@ class PublicationCases(unittest.TestCase):
         run = {"path": ".github/workflows/other.yml"}, {"event": "push"}, {"event": "workflow_run"}, \
             {"event": "pull_request_target"}, {"head_sha": "c" * 40}, {"status": "in_progress"}, \
             {"repository": {"id": 201}}, {"head_repository": {"id": 201}}, \
-            {"head_repository": None}, {"path": None}
+            {"head_repository": None}, {"path": None}, {"head_branch": "other"}, \
+            {"head_branch": None}, {"created_at": "2030-01-02T09:59:59Z"}
         job = {"id": 11}, {"name": "other"}, {"head_sha": "c" * 40}, {"conclusion": "failure"}, \
             {"status": "in_progress"}
         changes = [lambda api, c=c: api.runs[60][0].update(c) for c in run]
@@ -462,6 +537,38 @@ class PublicationCases(unittest.TestCase):
             state, reasons = outcome(change)
             self.assertEqual(state, "manual_required")
             self.assertIn("ci_provenance_unverified", reasons)
+
+    def test_run_for_another_pull_request_or_base_never_counts(self):
+        def outcome(change):
+            api = FakeGitHub()
+            change(api)
+            counts, results = self.run_gate(api)
+            return next(iter(counts)), results[0]["reasons"]
+
+        def workflow(text):
+            return lambda api: api.workflow.update(
+                content=base64.encodebytes(text.encode()).decode())
+
+        for change in (workflow(PINNED.replace("[main]", "[main, release]")),
+                       workflow(PINNED.replace("    branches: [main]\n", "")),
+                       lambda api: api.workflow.update(type="symlink"),
+                       lambda api: api.workflow.update(path="other.yml"),
+                       lambda api: api.workflow.update(encoding="none"),
+                       lambda api: api.workflow.update(content="%%%"),
+                       lambda api: api.workflow.update(content=base64.b64encode(b"\xff").decode()),
+                       lambda api: api.workflow.update(content=None)):
+            state, reasons = outcome(change)
+            self.assertEqual(state, "manual_required")
+            self.assertIn("ci_base_not_pinned", reasons)
+        for change in (lambda api: api.events.append({"event": "base_ref_changed"}),
+                       lambda api: api.events.append({"event": "automatic_base_change_succeeded"}),
+                       lambda api: api.events.append({"event": "base_ref_force_pushed"}),
+                       lambda api: setattr(api, "more_events", True),
+                       lambda api: api.events.extend([{"event": "labeled"}] * 99)):
+            state, reasons = outcome(change)
+            self.assertEqual(state, "manual_required")
+            self.assertIn("pull_request_retargeted_or_unknown", reasons)
+        self.assertEqual(outcome(lambda api: setattr(api, "events", [None]))[0], "error")
 
     def test_partial_listings_prove_nothing(self):
         for partial in ("workflow_runs", "jobs", "tree"):
@@ -486,6 +593,7 @@ class PublicationCases(unittest.TestCase):
         api.rows["unit tests"] = [{**api.rows["unit tests"][0], "app": {"id": OTHER_CI}}]
         api.rows[support.RECEIPT] = [receipt_row(receipt(rules))]
         api.fail = "/actions/"
+        api.workflow = None  # Never read for a dedicated App.
         counts, _results = gate.run_repository(
             api, rules["repositories"][0], rules, limits=LIMITS, pulls=deepcopy(api.pulls),
             default_branch="main", app_id=APP, installation_id=100, controller_sha=CONTROLLER,
@@ -509,6 +617,12 @@ class PublicationCases(unittest.TestCase):
         seen = deepcopy(api.pulls)
         api.pulls[0]["labels"] = []
         self.assertEqual(self.run_gate(api, seen)[0], {"stale": 1})
+        # Two branches at the same commit: only the ref shows that the PR was retargeted.
+        for side in ("base", "head"):
+            api = FakeGitHub()
+            seen = deepcopy(api.pulls)
+            api.pulls[0][side]["ref"] = "release"
+            self.assertEqual(self.run_gate(api, seen)[0], {"stale": 1})
 
     def test_fork_and_non_default_pull_requests_get_no_gate_check(self):
         api = FakeGitHub()

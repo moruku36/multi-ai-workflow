@@ -6,19 +6,22 @@ alone never claims a verified protection. Design: global-review-design section 6
 """
 from __future__ import annotations
 
-from _central_review_hub_support import positive, quote, require
+from _central_review_hub_support import quote, require
 from review_contracts import GATE
 
-REQUIREMENTS = ("gate_required", "gate_source_pinned", "strict_up_to_date",
+# The shadow gate never reports success, so requiring it would block every merge. Design
+# section 6 describes a later enforcing gate, which is not implemented.
+REQUIREMENTS = ("shadow_gate_not_required", "strict_up_to_date",
                 "human_review_required", "stale_approvals_dismissed",
                 "last_push_approval_required", "force_push_blocked", "deletion_blocked")
 MAX_RULES = 100
 
 
-def audit(rules, *, app_id):
+def audit(rules):
     """Project documented rule shapes; anything malformed raises, never passes."""
     require(type(rules) is list and len(rules) < MAX_RULES)
     result = {name: False for name in REQUIREMENTS}
+    result["shadow_gate_not_required"] = True
     for rule in rules:
         require(type(rule) is dict and type(rule.get("type")) is str)
         params = rule.get("parameters") or {}
@@ -26,13 +29,10 @@ def audit(rules, *, app_id):
         if rule["type"] == "required_status_checks":
             rows = params.get("required_status_checks")
             require(type(rows) is list and all(type(r) is dict for r in rows))
-            gates = [r for r in rows if r.get("context") == GATE]
-            if gates:
-                result["gate_required"] = True
-                result["gate_source_pinned"] |= all(
-                    r.get("integration_id") == app_id for r in gates)
-                result["strict_up_to_date"] |= (
-                    params.get("strict_required_status_checks_policy") is True)
+            if any(r.get("context") == GATE for r in rows):
+                result["shadow_gate_not_required"] = False
+            result["strict_up_to_date"] |= (
+                params.get("strict_required_status_checks_policy") is True)
         elif rule["type"] == "pull_request":
             count = params.get("required_approving_review_count")
             result["human_review_required"] |= type(count) is int and count >= 1
@@ -51,9 +51,8 @@ def audit(rules, *, app_id):
             "protection_verified": False}
 
 
-def read(api, full_name, branch, *, app_id):
-    positive(app_id)
+def read(api, full_name, branch):
     data, more = api("GET", f"/repos/{full_name}/rules/branches/"
                      f"{quote(branch, safe='')}?per_page={MAX_RULES}&page=1")
     require(not more)
-    return audit(data, app_id=app_id)
+    return audit(data)

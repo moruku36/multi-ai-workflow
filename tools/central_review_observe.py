@@ -68,7 +68,7 @@ def observe(api, config, policy, *, app_id, installation_id, since):
         row = {"full_name": full_name, "enrolled": match, "pull_requests": {},
                "protection_missing": None}
         try:
-            result = review_protection_audit.read(api, full_name, default, app_id=app_id)
+            result = review_protection_audit.read(api, full_name, default)
             audited += 1
             complete_rules += int(result["rules_complete"])
             row["protection_missing"] = result["missing"]

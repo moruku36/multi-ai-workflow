@@ -7,6 +7,7 @@ Design: docs/global-review-design.ja.md section 5.
 """
 from __future__ import annotations
 
+import base64
 from datetime import timedelta
 
 from _central_review_hub_engine import checks, create_check
@@ -15,7 +16,7 @@ from _central_review_hub_support import (
 )
 from review_contracts import (
     ACTIONS_APP, CHECK_STATES, DIGEST, GATE, SHA, canonical, digest, job_identity, lane_engines,
-    policy_digest,
+    pinned_to_base, policy_digest,
 )
 from review_providers import REVIEWERS, declared_builders, model_matches
 
@@ -116,7 +117,8 @@ def independence_facts(report, rule, builders):
     return states
 
 
-def ci_facts(rule, rows_by_name, *, base, merge_base, head, definitions_unchanged):
+def ci_facts(rule, rows_by_name, *, base, merge_base, head, definitions_unchanged,
+             base_pinned, retargeted, app_id):
     """Every required CI row must be the expected workflow's explicit success.
 
     A head-SHA CI result proves the integrated tree only when the head already
@@ -124,6 +126,10 @@ def ci_facts(rule, rows_by_name, *, base, merge_base, head, definitions_unchange
     Check name do not say which workflow ran, so each Actions row must also be a job
     of the required workflow, and the PR may not change anything under .github. What
     that workflow runs outside .github is still the PR's own code.
+
+    GitHub does not record which PR or base a run tested. A run counts only if its
+    workflow accepts no other base branch, it was created after this PR, and this PR
+    never changed its base. Otherwise a human decides.
     """
     evidence, states = [], set()
     if not rule["required_checks"]:
@@ -138,7 +144,14 @@ def ci_facts(rule, rows_by_name, *, base, merge_base, head, definitions_unchange
                and r.get("head_sha") == head]
         if not own:
             states.add(("pending", "required_ci_missing"))
+        if required["app_id"] == app_id:
+            # This App publishes the reviews; its own Checks are not separate CI.
+            states.add(("manual_required", "ci_is_this_app"))
         if required["app_id"] == ACTIONS_APP:
+            if required["workflow_path"] not in base_pinned:
+                states.add(("manual_required", "ci_base_not_pinned"))
+            if retargeted is not False:
+                states.add(("manual_required", "pull_request_retargeted_or_unknown"))
             if any(row.get("trusted_run") is not True for row in own):
                 states.add(("manual_required", "ci_provenance_unverified"))
             if definitions_unchanged is not True:
@@ -164,12 +177,13 @@ def decide(states):
 
 def evaluate(*, pr, base, merge_base, rule, rules_digest, rows_by_name, receipts, app_id,
              installation_id, controller_sha, now, shared_head=False,
-             definitions_unchanged=False):
+             definitions_unchanged=False, base_pinned=frozenset(), retargeted=True):
     """Pure aggregate receipt for one current PR snapshot."""
     head = sha(pr["head"]["sha"])
     states, report = review_facts(receipts, app_id=app_id, base=base, head=head, now=now)
     ci_states, ci = ci_facts(rule, rows_by_name, base=base, merge_base=merge_base, head=head,
-                             definitions_unchanged=definitions_unchanged)
+                             definitions_unchanged=definitions_unchanged,
+                             base_pinned=base_pinned, retargeted=retargeted, app_id=app_id)
     states = states | ci_states
     if shared_head:
         states.add(("manual_required", "head_shared_by_multiple_pull_requests"))
@@ -272,7 +286,28 @@ def listing(api, path, key):
     return data[key]
 
 
-def trusted_run(api, full_name, row, required, head, repository_id):
+def workflow_text(api, full_name, path, commit):
+    """The workflow file at a commit, or None if it is not one plain readable file."""
+    data = object_api(api, "GET", f"/repos/{full_name}/contents/{path}?ref={commit}")
+    if (data.get("type") != "file" or data.get("path") != path or data.get("encoding") != "base64"
+            or type(data.get("content")) is not str or len(data["content"]) > 400000):
+        return None
+    try:
+        return base64.b64decode(data["content"].replace("\n", ""), validate=True).decode("utf-8")
+    except ValueError:
+        return None
+
+
+def was_retargeted(api, full_name, number):
+    """False only if a complete event list shows that the base never changed."""
+    rows, more = api("GET", f"/repos/{full_name}/issues/{number}/events?per_page=100")
+    require(type(rows) is list and all(type(row) is dict for row in rows))
+    return bool(more or len(rows) >= 100
+                or any(row.get("event") in ("base_ref_changed", "automatic_base_change_succeeded",
+                                            "base_ref_force_pushed") for row in rows))
+
+
+def trusted_run(api, full_name, row, required, head, repository_id, pr):
     """True only if this Check is a job of the required workflow's own run on this head.
 
     A Check created through the API can carry any name and lands in an arbitrary suite
@@ -289,7 +324,9 @@ def trusted_run(api, full_name, row, required, head, repository_id):
     if (run.get("path") != required["workflow_path"] or run.get("event") != "pull_request"
             or run.get("head_sha") != head or run.get("status") != "completed"
             or (run.get("repository") or {}).get("id") != repository_id
-            or (run.get("head_repository") or {}).get("id") != repository_id):
+            or (run.get("head_repository") or {}).get("id") != repository_id
+            or run.get("head_branch") != pr["head"]["ref"]
+            or utc(run.get("created_at")) < utc(pr["created_at"])):
         return False
     jobs = listing(api, f"/repos/{full_name}/actions/runs/{positive(run.get('id'))}/jobs"
                    "?filter=latest&per_page=100", "jobs")
@@ -298,11 +335,11 @@ def trusted_run(api, full_name, row, required, head, repository_id):
                and job.get("conclusion") == row.get("conclusion") for job in jobs)
 
 
-def required_rows(api, full_name, required, head, repository_id):
+def required_rows(api, full_name, required, head, repository_id, pr):
     rows = latest(api, full_name, head, required["name"])
     if required["app_id"] != ACTIONS_APP:
         return rows
-    return [{**row, "trusted_run": trusted_run(api, full_name, row, required, head, repository_id)}
+    return [{**row, "trusted_run": trusted_run(api, full_name, row, required, head, repository_id, pr)}
             if (row.get("app") or {}).get("id") == ACTIONS_APP else row for row in rows]
 
 
@@ -317,12 +354,18 @@ def evaluate_current(api, pr, rule, rules_digest, *, limits, default_branch, app
         receipts=checks(api, full_name, head, RECEIPT, limits["target_receipts"]),
         definitions_unchanged=(github_tree(api, full_name, tip)
                                == github_tree(api, full_name, head)),
-        rows_by_name={c["name"]: required_rows(api, full_name, c, head, rule["repository_id"])
+        base_pinned=frozenset(path for path in {
+            c["workflow_path"] for c in rule["required_checks"] if c["workflow_path"] is not None}
+            if pinned_to_base(workflow_text(api, full_name, path, tip), default_branch)),
+        retargeted=was_retargeted(api, full_name, positive(pr["number"])),
+        rows_by_name={c["name"]: required_rows(api, full_name, c, head, rule["repository_id"], pr)
                       for c in rule["required_checks"]})
     # Final readback immediately before the only write.
     saved = object_api(api, "GET", f"/repos/{full_name}/pulls/{pr['number']}")
     if (saved.get("state") != pr["state"] or saved.get("draft") != pr["draft"]
-            or saved["head"]["sha"] != head or saved["base"]["sha"] != pr["base"]["sha"]
+            or saved["head"]["sha"] != head or saved["head"].get("ref") != pr["head"]["ref"]
+            or saved["base"]["sha"] != pr["base"]["sha"]
+            or saved["base"].get("ref") != pr["base"]["ref"]
             or declared_builders(saved) != declared_builders(pr)
             or branch_tip(api, full_name, default_branch) != tip):
         receipt.update(state="stale", reasons=sorted({*receipt["reasons"],
