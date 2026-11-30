@@ -16,7 +16,7 @@
 
 ## 自動レビュー
 
-`automatic_dual_review.py`がPRのcontrollerです。`review_admission.py`は課金の可否を判定して日次の台帳を管理し、`review_response.py`はproviderの応答をCLIへ渡す前に作り直し、`review_lane_worker.py`は各laneを、期限で強制終了するprocessで動かします。[上限と有効化](../docs/automatic-dual-review.ja.md)を参照してください。
+`automatic_dual_review.py`がPRのcontrollerです。`review_admission.py`は課金の可否を判定して日次の台帳を管理し、`ocr_local_replies.py`はCLIの分け方の質問にモデルを呼ばずに答え、`review_response.py`はproviderの応答をCLIへ渡す前に作り直し、`review_lane_worker.py`は各laneを、期限で強制終了するprocessで動かします。[上限と有効化](../docs/automatic-dual-review.ja.md)を参照してください。
 
 ## 中央ハブ
 
