@@ -9,6 +9,8 @@
 - 契約モジュール、shadow集約gate（P1）、無料の対象台帳・保護監査（P2の一部）、オフラインCIを追加。webhookと修正handoffは未実装。
 - セキュリティ側の実行providerをOpenAI `gpt-6.1-terra`へ変更し、PRごとの実装者申告と独立レビュアー1社以上の判定を追加。
 - OpenAI Codexの事後レビューを受け、再開前の自動レビューを強化：同一リポジトリのPRのみ、UTC 1日最大6予約、予約の完全な確認と読直し、control pathの拒否、provider応答の再構築、事前サイズ確認、強制終了できるlane worker。限界は手順書に記載し、liveでの受入はない。gateとhubの未解決の指摘を記録。
+- 自動レビューの上限を、UTC 1日あたり6予約から30予約へ変更（所有者の決定）。
+- 自動レビューの起動を`pull_request_target`から、認証情報を持たない通知とmain上の`workflow_run` controllerへ変更。届いた実行ごとにPRへ`dual-review-run`を表示し、Draftとbotはレビューしない。provider呼出しのない試運転で、イベントの到達、スイッチoff、予約前の拒否を観測。
 - [運用手順と検証記録](docs/review-operations.ja.md)を追加。有料呼出し・GitHubへの書込み・有効化・merge・保護設定変更なし。
 
 ## 2026-11-08
