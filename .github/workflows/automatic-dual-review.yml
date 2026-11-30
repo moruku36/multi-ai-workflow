@@ -12,11 +12,6 @@ permissions:
   checks: write
   actions: read
 
-# Serialize reservations, including reruns. Do not cancel a potentially billed call.
-concurrency:
-  group: automatic-dual-review
-  cancel-in-progress: false
-
 jobs:
   review:
     if: >-
@@ -25,6 +20,11 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.run_attempt == 1 &&
       github.event.workflow_run.head_repository.id == github.event.repository.id
+    # Serialize reservations, including reruns. Do not cancel a potentially billed call.
+    # On the job, so that a notification skipped above cannot displace a waiting review.
+    concurrency:
+      group: automatic-dual-review
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

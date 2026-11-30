@@ -40,7 +40,11 @@ def resolve(api, event, repository, event_name):
     require(type(run.get('workflow_id')) is int
             and workflow.get('id') == run['workflow_id'] and workflow.get('path') == SIGNAL_PATH,
             'unexpected signal workflow identity')
+    require((run.get('actor') or {}).get('type') == 'User'
+            and (run.get('triggering_actor') or {}).get('type') == 'User',
+            'bots do not start paid reviews')
     pr = api('GET', prefix + '/pulls/' + str(number))
+    require((pr.get('user') or {}).get('type') == 'User', 'bots do not start paid reviews')
     require(pr.get('number') == number and pr.get('draft') is False
             and (pr['base'].get('repo') or {}).get('id') == repo_id,
             'pull request is not ready or does not match')

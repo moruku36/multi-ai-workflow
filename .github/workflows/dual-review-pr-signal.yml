@@ -9,7 +9,8 @@ permissions: {}
 
 jobs:
   signal:
-    if: ${{ github.event.pull_request.head.repo.id == github.event.repository.id && !github.event.pull_request.draft }}
+    # Bots such as Dependabot have branches here, and workflow_run would give them the keys.
+    if: ${{ github.event.pull_request.head.repo.id == github.event.repository.id && !github.event.pull_request.draft && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

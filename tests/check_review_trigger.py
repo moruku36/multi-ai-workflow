@@ -16,13 +16,24 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = 'example/repo'
 BASE, HEAD = 'a' * 40, 'b' * 40
 REPOSITORY = {'id': 44, 'full_name': REPO}
-PR = {'number': 42, 'state': 'open', 'draft': False,
+USER, BOT = {'login': 'owner', 'type': 'User'}, {'login': 'dependabot[bot]', 'type': 'Bot'}
+PR = {'number': 42, 'state': 'open', 'draft': False, 'user': USER,
       'base': {'ref': 'main', 'sha': BASE, 'repo': REPOSITORY},
       'head': {'ref': 'feature', 'sha': HEAD, 'repo': REPOSITORY}}
+
+
+def minimal(pr):
+    """What GitHub puts in workflow_run.pull_requests: no state, draft, user or full_name."""
+    return {'id': 1, 'number': pr['number'], 'url': 'https://api.example.invalid/pr', **{
+        side: {'ref': pr[side].get('ref', 'feature'), 'sha': pr[side]['sha'],
+               'repo': {'id': pr[side]['repo']['id'], 'name': 'repo', 'url': 'https://x.invalid'}}
+        for side in ('base', 'head')}}
+
+
 RUN = {'event': 'pull_request', 'status': 'completed', 'conclusion': 'success',
        'run_attempt': 1, 'workflow_id': 17, 'head_sha': HEAD,
        'repository': {'id': 44}, 'head_repository': {'id': 44},
-       'pull_requests': [PR]}
+       'actor': USER, 'triggering_actor': USER, 'pull_requests': [minimal(PR)]}
 EVENT = {'action': 'completed', 'repository': REPOSITORY, 'workflow_run': RUN}
 SIGNAL = {'id': 17, 'path': review_trigger.SIGNAL_PATH}
 
@@ -38,7 +49,7 @@ class Trigger(unittest.TestCase):
     def test_unsupported_notifications_stop_before_any_lookup(self):
         for change in ({'event': 'push'}, {'status': 'in_progress'}, {'conclusion': 'cancelled'},
                        {'run_attempt': 2}, {'head_repository': {'id': 55}},
-                       {'pull_requests': []}, {'pull_requests': [PR, PR]},
+                       {'pull_requests': []}, {'pull_requests': [minimal(PR), minimal(PR)]},
                        {'head_sha': BASE}):
             with self.subTest(change=change):
                 api = Mock()
@@ -57,7 +68,8 @@ class Trigger(unittest.TestCase):
             api.assert_called_once()
 
     def test_stale_closed_draft_retargeted_or_fork_pull_request_stops(self):
-        for change in ({'state': 'closed'}, {'draft': True}, {'number': 43},
+        for change in ({'state': 'closed'}, {'draft': True}, {'number': 43}, {'user': BOT},
+                       {'user': None},
                        {'head': {**PR['head'], 'sha': BASE}},
                        {'head': {**PR['head'], 'repo': {'id': 55, 'full_name': 'x/fork'}}},
                        {'base': {**PR['base'], 'sha': HEAD}},
@@ -72,12 +84,13 @@ class Entry(unittest.TestCase):
 
     def start(self, h, **run):
         preflight.ready(h)
-        h.pr['draft'] = False
+        h.pr.update(draft=False, user=dict(USER))
         repo = h.pr['base']['repo']
         event = {'action': 'completed', 'repository': repo, 'workflow_run': {
             'event': 'pull_request', 'status': 'completed', 'conclusion': 'success',
             'run_attempt': 1, 'workflow_id': 17, 'head_sha': preflight.HEAD, 'repository': repo,
-            'head_repository': repo, 'pull_requests': [deepcopy(h.pr)], **run}}
+            'head_repository': repo, 'actor': USER, 'triggering_actor': USER,
+            'pull_requests': [minimal(h.pr)], **run}}
         auto.Path.read_text.return_value = json.dumps(event)
         auto.os.environ['GITHUB_EVENT_NAME'] = 'workflow_run'
         h.workflow, inner = dict(SIGNAL), h.api.side_effect
@@ -108,12 +121,16 @@ class Entry(unittest.TestCase):
         yield lambda h: self.start(h, run_attempt=2)
         yield lambda h: self.start(h, pull_requests=[])
         yield lambda h: self.start(h, head_sha='f' * 40)
+        for who in (BOT, None):
+            yield lambda h, who=who: self.start(h, actor=who)
+            yield lambda h, who=who: self.start(h, triggering_actor=who)
 
         def after(change):
             return lambda h: (self.start(h), change(h))
         yield after(lambda h: h.workflow.update(path='.github/workflows/other.yml'))
         yield after(lambda h: h.workflow.update(id=18))
         yield after(lambda h: h.pr.update(draft=True))
+        yield after(lambda h: h.pr.update(user=dict(BOT)))
         yield after(lambda h: h.pr.update(state='closed'))
         yield after(lambda h: h.pr['head'].update(sha='f' * 40))
         yield after(lambda h: h.pr['head'].update(repo=fork))
@@ -204,7 +221,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual([s for s in self.steps if 'secrets.' in s], [self.named('id: review')])
 
     def test_job_accepts_only_first_successful_same_repository_signals_on_main(self):
-        condition = self.review.split('    if: >-\n', 1)[1].split('    runs-on:', 1)[0]
+        condition = self.review.split('    if: >-\n', 1)[1].split('    #', 1)[0]
         self.assertEqual([part.strip() for part in condition.split('&&')], [
             "github.ref == 'refs/heads/main'",
             "github.event.workflow_run.event == 'pull_request'",
@@ -218,8 +235,17 @@ class Workflow(unittest.TestCase):
         self.assertIn('\npermissions: {}\n', self.signal)
         for text in ('uses:', 'secrets.', 'pull_request_target', 'actions/', 'permissions: write'):
             self.assertNotIn(text, self.signal)
-        self.assertIn('head.repo.id == github.event.repository.id && '
-                      '!github.event.pull_request.draft', self.signal)
+        condition = re.search(r'(?m)^    if: \$\{\{ (.*) \}\}$', self.signal).group(1)
+        self.assertEqual(condition.split(' && '), [
+            'github.event.pull_request.head.repo.id == github.event.repository.id',
+            '!github.event.pull_request.draft',
+            "github.event.pull_request.user.type == 'User'",
+            "github.actor != 'dependabot[bot]'"])
+
+    def test_skipped_notifications_never_enter_the_concurrency_group(self):
+        self.assertNotRegex(self.review, r'(?m)^concurrency:')
+        self.assertIn('\n    concurrency:\n      group: automatic-dual-review\n'
+                      '      cancel-in-progress: false\n', self.review)
 
 
 if __name__ == '__main__':
