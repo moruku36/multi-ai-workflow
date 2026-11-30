@@ -13,6 +13,8 @@
 - Moved the automatic review from `pull_request_target` to a credential-free signal and a `workflow_run` controller on main. Each delivered run shows `dual-review-run` on the PR; drafts and bots are not reviewed. Canaries with no provider call observed event delivery, the disabled switch and a preflight rejection.
 - Made reviews of several files finish within the eight attempts: the relay answers the pinned CLI's grouping question locally. Measured with the real CLI against a simulation; no provider was called.
 - Kept the signed one-shot envelope out of logs, stopped a signed request without its flag from becoming a recurring run, and linked the run log from `dual-review-run`.
+- Bound the shadow gate's evidence to its workflow, conclusion and identity (#86): it never reports `success`, CI needs a human unless the policy declares a commit attestation, builder labels name one head, and the installation ID no longer passes through workflows. One limitation is accepted and open (HUB-R3A). The hub and gate stay off.
+- Replaced the README's architecture diagram with three: what is running, one pull request step by step, and where code and keys go. Updated the live status of the automatic review.
 - Added [operations and the verification record](docs/review-operations.md). No paid call, GitHub write, activation, merge or protection change.
 
 ## 2026-11-08

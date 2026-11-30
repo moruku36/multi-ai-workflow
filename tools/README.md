@@ -16,7 +16,7 @@
 
 ## Automatic review
 
-`automatic_dual_review.py` is the PR controller. `review_admission.py` decides who may spend and keeps the daily ledger, `ocr_local_replies.py` answers the CLI's grouping question without a model call, `review_response.py` rebuilds provider replies before the CLI sees them, and `review_lane_worker.py` runs each lane in a process that is killed at its deadline. See [limits and activation](../docs/automatic-dual-review.md).
+`automatic_dual_review.py` is the PR controller. `review_admission.py` decides who may spend and keeps the daily ledger, `ocr_local_replies.py` answers the CLI's question of how to group files without a model call (`ocr_` stands for OpenCodeReview), `review_response.py` rebuilds provider replies before the CLI sees them, and `review_lane_worker.py` runs each lane in a process that is killed at its deadline. See [limits and activation](../docs/automatic-dual-review.md).
 
 ## Central hub
 

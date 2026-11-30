@@ -13,6 +13,8 @@
 - 自動レビューの起動を`pull_request_target`から、認証情報を持たない通知とmain上の`workflow_run` controllerへ変更。届いた実行ごとにPRへ`dual-review-run`を表示し、Draftとbotはレビューしない。provider呼出しのない試運転で、イベントの到達、スイッチoff、予約前の拒否を観測。
 - 複数ファイルのレビューが8回の呼出し内で終わるようにした：固定版CLIの分け方の質問にrelayが答える。実CLIと偽の応答で実測し、providerは呼んでいない。
 - 署名済みone-shot envelopeをログから除き、フラグのない署名つき依頼が定期実行になるのを防ぎ、`dual-review-run`から実行ログへリンクした。
+- shadow gateの証拠をworkflow・結論・identityへ結び付けた（#86）：`success`を出さず、policyがcommitの証明を宣言しない限りCIは人の確認とし、実装者labelはheadごととし、installation IDをworkflowで受け渡さない。受け入れた制限が1件残る（HUB-R3A）。hubとgateはoffのまま。
+- READMEの構成図を、稼働状況、PR 1件の流れ、コードと鍵の行き先の3枚に置き換え、自動レビューの稼働状況を更新した。
 - [運用手順と検証記録](docs/review-operations.ja.md)を追加。有料呼出し・GitHubへの書込み・有効化・merge・保護設定変更なし。
 
 ## 2026-11-08

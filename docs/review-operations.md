@@ -137,6 +137,16 @@ One claim in RECHECK-1 did not match this repository: its `pull_request_target` 
 - **HUB-1 (important), fixed in source:** the signed one-shot envelope was passed as a step environment value,
   which the runner logs. It is now read from the event file, and the job condition uses a separate flag.
 
+Independent checks of #86 by OpenAI Codex (`gpt-6.2-sol`), 2026-11-30, the last at `540c419` (SAFE AFTER FIXES). The
+owner accepted HUB-R3A and merged that revision:
+
+- **GATE-R4, fixed in source:** a dedicated CI App's success counted by name, App and head alone, although it may
+  belong to another PR or base. It now needs `commit_attestation` in the policy.
+- **HUB-R3A (low), open, accepted as a limitation:** a well-formed but wrong `APP_INSTALLATION_MASK` is not
+  detected. If the token request then also fails, the token action can log the real installation ID.
+- **HUB-R5 (low), plausible, open:** recurring eligibility uses the PR's `updated_at`. If a comment by an outsider
+  advances it, an older PR could consume a reservation. Verify this before enabling the recurring review.
+
 ## 4. Activation order (owner actions)
 
 Confirm each stage before the next. One stage's success does not authorize the next one.
@@ -147,7 +157,7 @@ Confirm each stage before the next. One stage's success does not authorize the n
    `main` starts the existing automatic review, which is **paid**.
 2. **Observe (free):** set Actions variable `CENTRAL_REVIEW_OBSERVE=true` and dispatch manually.
    First register the App's installation ID as Actions secret `APP_INSTALLATION_MASK`. It is not a credential: the token
-   action can log it, and the runner masks registered secrets. Without it, or with debug logging, all three jobs stop
+   action can log it, and the runner masks registered secrets. Without it, or with step debug logging, all three jobs stop
    before requesting a token. A wrong value is not detected, so copy it from the installation's settings page.
    Check for `status: COMPLETE` and the counts. This also confirms App access and installation scope.
 3. **One-shot review (paid, at most 9 HTTP attempts):** register a public key in

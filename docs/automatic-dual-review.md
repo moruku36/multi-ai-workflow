@@ -5,6 +5,9 @@
 > **2026-11-30 update (source, not accepted):** the security lane now executes on OpenAI `gpt-6.1-terra`. It also
 > needs the `OPENAI_API_KEY` secret; if either key is missing, the run stops before reserving.
 > [Reviewer contract](review-operations.md#reviewer-contract). Same-provider and MiMo statements below are dated records.
+>
+> **Later on 2026-11-30:** this version was activated. As of #88, all seven reservations of that day completed both
+> lanes, each with findings or gaps. Review quality, the daily stop and the deadline kill are not accepted live.
 
 ## Current state — 2026-11-12
 
@@ -45,6 +48,7 @@ includes `.github/`: such PRs need another independent review.
 
 As of 2026-11-30 this version is not activated here; the activation described above
 was of the earlier version. Live acceptance of this version remains outstanding.
+(Written before the activation noted at the top.)
 
 1. Review and merge the implementation. The workflow uses the version on main;
    it cannot validate itself on its installation PR.
