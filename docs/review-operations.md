@@ -62,7 +62,8 @@ A label is a declaration, not proof: anyone able to edit the PR can set one, so 
 reviewers from the independent count. Labels survive a push; relabel when the builder changes.
 
 A new Check is appended only when the decision changes; earlier results are never edited.
-Unreadable evidence replaces an earlier `success` with `failure`. Fork and non-default PRs get no
+Unreadable evidence replaces an earlier `success` with `failure` only while the gate can still list
+the PR and read its own history; otherwise the old `success` stays (GATE-2 below). Fork and non-default PRs get no
 Check. `success` is not an approval: a human decides the merge.
 
 Limits: re-evaluation depends on polling, so an old `success` survives until the next poll after
@@ -93,6 +94,25 @@ repositories are in scope.
 Cost estimate ($1 input / $5 output per million tokens, checked 2026-11-30): about $0.05 for 30k input and
 4k output; about $0.15 at the request limit (assumed 65k input tokens) and output limit. Neither is measured,
 and neither is an enforced monetary cap.
+
+### Open findings that block activation
+
+Post-merge review of `73cd252..686c746` by OpenAI Codex (`gpt-6.2-sol`), 2026-11-30, and its re-check of
+`9492908`, which found the first fix incomplete. A third check, of `fd90d80`, required F1 to F4 and suggested F5 and F6.
+A fourth, of `3dfcc0d`, required AR-R1 (an older base could supply an older controller) and suggested AR-R2
+and AR-R3. The automatic-review findings (AR-1 to AR-5, RECHECK-1 to RECHECK-6, F1 to F6, AR-R1 to AR-R3) are addressed in source, with the limits stated in the
+[automatic review guide](automatic-dual-review.md#resource-and-retry-limits); nothing is accepted live.
+One claim in RECHECK-1 did not match this repository: its `pull_request_target` runs report the PR head as
+`head_sha`. The findings below are not fixed, and the hub and gate stay off:
+
+- **GATE-1 (blocking):** App ID and Check name do not prove which CI ran; a PR-controlled workflow can
+  publish the same name through the same App.
+- **GATE-2 (blocking):** an earlier `success` can survive failed PR discovery, unreadable gate history or a
+  changed builder label. Do not require the Check for merging.
+- **GATE-3 (important):** a receipt whose Check concluded `failure` can be accepted, and its identity is
+  computed from the current PR instead of verified against the one the producer wrote.
+- **HUB-1 (important):** the signed one-shot envelope is passed as a step environment value, which the runner
+  logs. Fix before step 3.
 
 ## 4. Activation order (owner actions)
 
@@ -141,7 +161,7 @@ invalidate receipts.
 
 - Offline: 104 hub tests including 50 new cases. On POSIX Python 3.14 all passed except the two that
   require OpenSSL 3; those passed on a scratch copy relaxing only the version check (OpenSSL 4.1).
-  Not run on Ubuntu 24.04.
+  Not run on Ubuntu 24.04 at that time; all 104 later passed there on `d971018` (2026-11-29 UTC).
 - Mutation: 18 single-point breakages of decisions and checks were all caught by the tests.
 - OpenAI lane: with transport replaced, the real forked worker and receipt projection ran. The live API was
   not called: the response model string, strict-schema acceptance, latency and review quality are unconfirmed.

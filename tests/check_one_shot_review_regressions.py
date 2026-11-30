@@ -56,7 +56,9 @@ class OneShotReviewRegressions(unittest.TestCase):
                 return h.lane(name, binary, diff, snapshots)
 
             h.lanes.side_effect = lane
-            with patch.object(auto.connection.Relay, "_forward", return_value=b"offline") as upstream:
+            reply = auto.json.dumps({"model": auto.connection.MODEL, "choices": [{
+                "finish_reason": "stop", "message": {"content": "offline"}}]}).encode()
+            with patch.object(auto.connection.Relay, "_forward", return_value=reply) as upstream:
                 result = run_target(controller, request, frozen)
                 self.assertEqual(result["status"], "BLOCKED_OR_UNKNOWN")
                 self.assertEqual(result["reservations"], 1)

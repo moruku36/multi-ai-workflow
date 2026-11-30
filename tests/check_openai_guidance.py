@@ -41,6 +41,9 @@ class Wire:
         self.hosts.append((host, timeout))
         return self
 
+    def connect(self):
+        pass
+
     def request(self, method, path, body, headers):
         self.requests.append((method, path, body, headers))
         if self.status is None:
@@ -199,7 +202,7 @@ class OpenAIGuidanceCases(unittest.TestCase):
                                  "PREFLIGHT_REJECTED")
 
     def test_xiaomi_lane_transport_is_unchanged(self):
-        wire = Wire({"model": connection.MODEL})
+        wire = Wire(answer(model=connection.MODEL))
         relay = auto.BoundedReviewRelay(live=True, api_key=KEYS["MIMO_API_KEY"])
         with patch.object(connection.http.client, "HTTPSConnection", wire):
             relay._forward(json.dumps({"model": connection.MODEL}).encode())

@@ -1,12 +1,13 @@
 """Exactly two independent offline cases, authored UNEXECUTED; no subcases."""
 from contextlib import contextmanager, ExitStack
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import ANY, Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import automatic_dual_review as auto
@@ -23,13 +24,15 @@ def offline():
     # Only temporary receipt I/O is real; no ambient credentials or crypto.
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         enter = stack.enter_context
-        pr = {'number': 1, 'base': {'sha': BASE, 'ref': 'main',
-              'repo': {'full_name': 'example/repo'}}, 'head': {'sha': HEAD}}
+        repo = {'full_name': 'example/repo', 'id': 1}
+        pr = {'number': 1, 'state': 'open', 'base': {'sha': BASE, 'ref': 'main', 'repo': repo},
+              'head': {'sha': HEAD, 'repo': dict(repo)}}
+        event = {'pull_request': pr}
         enter(patch.dict(auto.os.environ, {
             'GITHUB_EVENT_PATH': str(Path(tmp) / 'event.json'),
-            'GITHUB_REPOSITORY': 'example/repo', 'RUNNER_TEMP': tmp,
+            'GITHUB_REPOSITORY': 'example/repo', 'RUNNER_TEMP': tmp, 'GITHUB_RUN_ATTEMPT': '1',
             'MIMO_API_KEY': 'PRIVATE_DUMMY_KEY', 'OPENAI_API_KEY': 'PRIVATE_OTHER_KEY', 'OCR_BINARY': '/offline/ocr'}, clear=True))
-        enter(patch.object(auto.Path, 'read_text', return_value=json.dumps({'pull_request': pr})))
+        enter(patch.object(auto.Path, 'read_text', return_value=json.dumps(event)))
         enter(patch.object(auto.dual_review, 'verify_skill', return_value='offline'))
         enter(patch.object(auto.subprocess, 'run', side_effect=AssertionError('process')))
         enter(patch.object(auto.http.client, 'HTTPSConnection', side_effect=AssertionError('network')))
@@ -37,8 +40,42 @@ def offline():
         h.git = enter(patch.object(auto, 'git'))
         h.digest = enter(patch.object(auto.hashlib, 'sha256'))
         h.digest.return_value.hexdigest.return_value = BINDING['diff_sha256']
-        h.api = enter(patch.object(auto, 'api', side_effect=[
-            {'check_runs': []}, {'id': 7}, pr, {}]))
+        # Successive live PR reads; the last one repeats.
+        h.pr, h.event, h.live = pr, json.loads(json.dumps(event)), [pr]
+        h.tip, h.suites, h.ledger, h.ends, h.patched = BASE, 5, [], {}, []
+        h.outcome = Path(tmp) / 'dual-review-publish.json'
+        h.now = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+        enter(patch.object(auto, 'datetime', SimpleNamespace(now=lambda _zone: h.now)))
+
+        def inline(lane, run, end):  # Real forked workers have their own cases.
+            h.ends[lane] = end
+            return run()
+
+        enter(patch.object(auto, 'supervise', inline))
+
+        def api(method, path, payload=None):
+            if method == 'PATCH':
+                h.patched.append(payload)
+                return {}
+            if method == 'POST':
+                row = {**payload, 'id': 7, 'app': {'slug': 'github-actions'}}
+                if payload['name'].startswith('dual-review-budget-'):
+                    h.ledger.append({**row, 'id': 1000})
+                    return {'id': 1000}
+                h.posted = row
+                return {'id': 7}
+            if path.endswith('/git/ref/heads/main'):
+                return {'ref': 'refs/heads/main', 'object': {'sha': h.tip}}
+            if '/check-suites' in path:
+                return {'total_count': h.suites}
+            if path.endswith('/pulls/1'):
+                return h.live.pop(0) if len(h.live) > 1 else h.live[0]
+            if path.endswith('/check-runs/7'):
+                return h.posted
+            rows = [] if 'check_name=dual-review-receipt' in path else h.ledger
+            return {'total_count': len(rows), 'check_runs': rows}
+
+        h.api = enter(patch.object(auto, 'api', side_effect=api))
         h.collect = enter(patch.object(auto, 'collect', wraps=auto.collect))
         h.reserve = enter(patch.object(auto, 'reserve', wraps=auto.reserve))
         h.alibaba = enter(patch.object(auto, 'alibaba',
@@ -48,6 +85,12 @@ def offline():
         for name in ('collect', 'reserve', 'alibaba', 'cloudflare'):
             h.order.attach_mock(getattr(h, name), name)
         yield h
+
+
+def ready(h):
+    h.git.side_effect = [b'', MERGE.encode(), DIFF, b'sample.py\0', TREE,
+        b'15', SOURCES['sample.py'][0].encode(), TREE,
+        b'14', SOURCES['sample.py'][1].encode()]
 
 
 class ReviewPreflight(unittest.TestCase):
@@ -77,18 +120,19 @@ class ReviewPreflight(unittest.TestCase):
 
     def test_ready_collect_reserve_both_lanes_immutable(self):
         with offline() as h:
-            h.git.side_effect = [b'', MERGE.encode(), DIFF, b'sample.py\0', TREE,
-                b'15', SOURCES['sample.py'][0].encode(), TREE,
-                b'14', SOURCES['sample.py'][1].encode()]
+            ready(h)
             auto.main()
             self.assertEqual(h.order.mock_calls, [
                 call.collect(auto.ROOT, BASE, HEAD), call.reserve('example/repo', BASE, HEAD),
-                call.alibaba(Path('/offline/ocr'), SOURCES), call.cloudflare(DIFF.decode(), SOURCES)])
+                call.alibaba(Path('/offline/ocr'), SOURCES, attempt_deadline=ANY),
+                call.cloudflare(DIFF.decode(), SOURCES, attempt_deadline=ANY)])
             self.assertEqual(h.git.call_args_list[0],
                              call(auto.ROOT, 'fetch', '--no-tags', 'origin', BASE, HEAD))
             h.digest.assert_called_once_with(DIFF)
-            self.assertEqual(h.api.call_count, 4)
-            reservation = h.api.call_args_list[1].args
+            posts = [c.args for c in h.api.call_args_list if c.args[0] == 'POST']
+            self.assertEqual([p[2]['name'].rsplit('-', 3)[0] for p in posts][1], 'dual-review-budget')
+            self.assertEqual((len(posts), len(h.ledger)), (2, 1))
+            reservation = posts[0]
             self.assertEqual(reservation[:2], ('POST', '/repos/example/repo/check-runs'))
             self.assertEqual(reservation[2]['external_id'], BASE + ':' + HEAD)
             self.assertEqual(reservation[2]['head_sha'], HEAD)

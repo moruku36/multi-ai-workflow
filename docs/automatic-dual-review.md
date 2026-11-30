@@ -35,41 +35,58 @@ disposable before/after source snapshot of the changed regular text blobs;
 commit metadata and unchanged repository context are outside its coverage.
 Deletion-only, executable-mode, binary, symlink, submodule, oversized or unsupported
 changes can be blocked rather than silently accepted. Limits are 20 paths,
-64 KiB original diff and 64 KiB cumulative before/after source.
+64 KiB original diff and 64 KiB cumulative before/after source. Any path part that
+starts with a dot, contains `opencodereview`, or is `config.json` / `rule.json` is
+rejected, because the pinned CLI loads project rules from the reviewed tree. This
+includes `.github/`: such PRs need another independent review.
 
 ## Setup and revalidation
 
-For a new installation, follow these steps; this repository has already merged
-and activated its PR workflow, but broad live acceptance remains outstanding.
+As of 2026-11-30 this version is not activated here; the activation described above
+was of the earlier version. Live acceptance of this version remains outstanding.
 
-1. Review and merge the implementation. The workflow uses the trusted base
-   version; it cannot validate itself on its installation PR.
-2. Set the existing MiMo key as the repository Actions secret MIMO_API_KEY using
-   GitHub Settings → Secrets and variables → Actions. Do not commit it.
-3. Set repository variable DUAL_REVIEW_ENABLED to true after accepting the
+1. Review and merge the implementation. The workflow uses the version on main;
+   it cannot validate itself on its installation PR.
+2. Set the repository Actions secrets MIMO_API_KEY and OPENAI_API_KEY using
+   GitHub Settings → Secrets and variables → Actions. Do not commit them.
+3. Set repository variable AUTOMATIC_REVIEW_ENABLED to true after accepting the
    recurring-call limits below. No authentication or variable settings are
    changed by these instructions.
 4. Open/update a small PR and inspect both lane receipts and the check on its
    exact head. A single successful smoke run does not establish general
    coverage or recovery from later failures.
 
-Missing activation or secret fails visibly. Fork contributions are source data;
-no fork script/workflow is executed with secrets. PRs to other base branches and
+Missing activation or secret fails visibly. Fork PRs are skipped and never spend:
+only same-repository heads, which already required write access, are reviewed. PRs to other base branches and
 local uncommitted edits are not covered. No schedules, push trigger or auto-merge.
 
 ## Resource and retry limits
 
 Per eligible event: Alibaba at most 8 HTTP attempts (including failures), 64 KiB
 request body, 2,048 output tokens/request; Cloudflare at most 1 HTTP attempt,
-192 KiB request body, 2,048 output tokens. Provider timeout 30s, Alibaba process
-150s, entire job 8min. The controller has no upstream retries or redirect following.
-There is NO enforced dollar cap and no cumulative daily spending cap. Repository
+192 KiB request body, 16,384 completion tokens including reasoning. Socket timeouts
+are 30s (MiMo) and 180s (Terra), the Alibaba process 150s, the entire job 10min. Each
+lane runs in a worker that removes the GitHub token and the other provider key from its
+environment (a fork does not isolate memory) and is killed with its children after
+175s (MiMo) or 185s (Terra). A request already sent when a worker dies may still be billed.
+No upstream retries or redirect following. The security request size is checked before
+reserving. At most 6 reservations are made per UTC day, in a ledger of Checks on a fixed
+commit of main; an incomplete listing stops the run. Principals with Checks write access
+could alter that ledger, so it is a guard against accidents and outsiders, not against
+repository writers. There is NO enforced dollar cap. Repository
 activation explicitly enables recurring paid calls; use provider billing limits
-for a monetary ceiling. Stop activation by setting DUAL_REVIEW_ENABLED=false.
+for a monetary ceiling. Stop activation by setting AUTOMATIC_REVIEW_ENABLED=false. Keep the earlier
+`DUAL_REVIEW_ENABLED` false: GitHub can rerun older runs with their original code, which
+lacks these guards, for 30 days. No reservation is made in the last 15 minutes of a UTC day.
 
 A durable check-run reservation precedes any model call. The repository-wide
 concurrency group serializes reservations. Same base-tip/head is never
-automatically replayed, even after partial failure or workflow rerun. A lost
+automatically replayed, even after partial failure. Reruns of this version never spend, and
+the marker is read back before any call. The PR is read again before reserving and
+before each lane; if it moved, closed or fell behind main, unsent lanes are `NOT_STARTED`.
+These are point-in-time reads: a change after the last one is found only at the end, and
+the result is `STALE`. A PR behind main stops before spending; update it first. The
+no-replay guarantee lasts as long as GitHub retains the Check and lists it. A lost
 reservation response, interruption or unknown model result requires manual
 reconciliation; do not erase the marker or blindly rerun. New head/base pairs
 are new billable reviews. GitHub may coalesce pending concurrency jobs during
@@ -79,7 +96,9 @@ a run; update the PR to obtain a fresh binding.
 
 ## Results and trust
 
-The dual-review-receipt check is failure for partial/stale results, action_required
+The Check is completed only after its receipt is uploaded; if that fails it stays in
+progress. It is point-in-time evidence: main or the PR can move right after the last read, so
+compare base and head again before relying on it. The dual-review-receipt check is failure for partial/stale results, action_required
 for findings or validation gaps, and success only for two completed source-only
 reviews with no recorded findings/gaps. Success is NOT quality acceptance,
 independence verification, finding adjudication or merge authority.
@@ -89,10 +108,10 @@ model text is printed to CI logs or posted as comments. Artifacts inherit repo
 Actions visibility: findings are repository-visible, not private host reports.
 No private local reports are uploaded. No branch-protection policy is changed.
 
-The controller, skill and dependencies come from the trusted main base SHA;
-PR blobs are fetched and read with Git object APIs only. No PR checkout,
-hooks, custom tools, dependencies, tests or builds run. Provider keys stay in
-the parent process; the CLI receives only a one-run loopback bearer token and
+The controller, skill and dependencies come from the running workflow's own revision
+on main, not from the PR's recorded base, which may predate these guards; PR blobs are fetched and read with Git object APIs only. No PR checkout,
+hooks, custom tools, dependencies, tests or builds run. The controller holds both
+provider keys and each lane worker uses its own; the CLI receives neither, only a one-run loopback bearer token and
 a small environment allowlist. Model-directed filesystem/search tools are
 disabled. Provider errors and arbitrary model content are not echoed.
 
