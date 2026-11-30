@@ -60,7 +60,7 @@ def mocked_adapter(relay, cli, shutdown=None):
 class CentralReviewRepairCases(unittest.TestCase):
     def test_trusted_markdown_rule_wiring(self):
         relay = SimpleNamespace(token="offline-relay", attempts=1, completed=1,
-                                halted=False, usage=[])
+                                halted=False, usage=[], local_replies=2)
 
         def cli(argv, **kwargs):
             repo = Path(argv[argv.index("--repo") + 1])
@@ -94,6 +94,9 @@ class CentralReviewRepairCases(unittest.TestCase):
         state.worker.join.assert_called_once_with(timeout=31)
         self.assertEqual(result["findings"], [])
         self.assertEqual((result["http_attempts"], result["completed_responses"]), (1, 1))
+        self.assertEqual(result["local_replies"], 2)
+        # Only files that exist after the change can be grouped.
+        self.assertEqual(set(relay.diff_sizes), {p for p, pair in SNAPSHOTS.items() if pair[1] is not None})
 
     def test_safe_alibaba_failure_diagnostics(self):
         relay = SimpleNamespace(token="offline-relay", attempts=2, completed=1,
