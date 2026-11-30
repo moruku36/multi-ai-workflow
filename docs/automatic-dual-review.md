@@ -71,7 +71,8 @@ lane runs in a worker that removes the GitHub token and the other provider key f
 environment (a fork does not isolate memory) and is killed with its children after
 175s (MiMo) or 185s (Terra). A request already sent when a worker dies may still be billed.
 No upstream retries or redirect following. The security request size is checked before
-reserving. At most 6 reservations are made per UTC day, in a ledger of Checks on a fixed
+reserving. At most 30 reservations are made per UTC day (raised from 6 by the owner on 2026-11-30;
+the central hub keeps its own limit), in a ledger of Checks on a fixed
 commit of main; an incomplete listing stops the run. Principals with Checks write access
 could alter that ledger, so it is a guard against accidents and outsiders, not against
 repository writers. There is NO enforced dollar cap. Repository
