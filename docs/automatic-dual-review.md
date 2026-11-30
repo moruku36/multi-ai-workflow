@@ -18,8 +18,9 @@ turn failed reviews into successful evidence or activate the
 
 ## What runs
 
-When activated, every PR opened, updated, reopened or marked ready against main
-triggers two source-only lanes:
+Opening, updating, reopening, or marking a same-repository PR by a human account ready against main runs, whether or not the review is activated, a signal with no checkout, credentials, artifacts or cache. Its successful first attempt queues the trusted default-branch reviewer via `workflow_run`. The reviewer re-reads the PR from GitHub; an absent, ambiguous, stale, draft, fork or bot (such as Dependabot) association stops before provider calls. The existing review cap, deduplication and GitHub Check are unchanged. This trigger migration requires a hosted test after merge; an offline test cannot establish GitHub delivery behavior.
+
+Historical lane description (see the provider update above):
 
 1. Pinned Alibaba OpenCodeReview v1.13.7, using MiMo mimo-v2.6-pro through the
    existing bounded relay, with only task_done/code_comment tools enabled.
@@ -56,7 +57,12 @@ was of the earlier version. Live acceptance of this version remains outstanding.
    exact head. A single successful smoke run does not establish general
    coverage or recovery from later failures.
 
-Missing activation or secret fails visibly. Fork PRs are skipped and never spend:
+Once a signal is delivered, every run adds a `dual-review-run` Check to the PR's head: in progress
+at the start, then success, failure or cancelled. Missing activation or secrets, rejections and
+crashes therefore show on the PR. It is execution status only; the result is `dual-review-receipt`.
+No such Check appears if GitHub never delivers the signal, if a newer run replaces one that was
+still waiting, or if creating the Check fails: treat its absence as not reviewed. Drafts
+are not reviewed until they are marked ready. Fork PRs are skipped and never spend:
 only same-repository heads, which already required write access, are reviewed. PRs to other base branches and
 local uncommitted edits are not covered. No schedules, push trigger or auto-merge.
 

@@ -1,10 +1,10 @@
 name: Automatic dual review
 
-# Trusted main controller only. NEVER switch this to checking out the PR head.
+# Trusted main controller only. Never check out the pull request or consume signal outputs.
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: [Dual review PR signal]
+    types: [completed]
 
 permissions:
   contents: read
@@ -12,18 +12,37 @@ permissions:
   checks: write
   actions: read
 
-# Serialize reservations, including reruns. Do not cancel a potentially billed call.
-concurrency:
-  group: automatic-dual-review
-  cancel-in-progress: false
-
 jobs:
   review:
-    # Forks never spend: a same-repository head already required write access.
-    if: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id
+    # Serialize reservations, including reruns. Do not cancel a potentially billed call.
+    # On the job, so that a notification skipped above cannot displace a waiting review.
+    concurrency:
+      group: automatic-dual-review
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # A workflow_run job belongs to main, so without this Check a rejection, a disabled
+      # switch or a crash would leave nothing on the pull request. Runs before everything
+      # else, without checkout or provider keys. Unfinished, it stays in progress.
+      - name: Show this run on the pull request
+        id: status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          id=$(gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name=dual-review-run -f head_sha="$HEAD_SHA" \
+            -f status=in_progress -f details_url="$RUN_URL" --jq .id)
+          [[ "$id" =~ ^[0-9]+$ ]]
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - name: Require explicit activation
         env:
           # Not DUAL_REVIEW_ENABLED: rerunning an older run would use that variable with
@@ -41,6 +60,10 @@ jobs:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 1
           persist-credentials: false
+      - name: Verify the signal and current PR before exposing provider credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/automatic_dual_review.py verify-signal
       - name: Download and verify pinned Alibaba CLI
         env:
           OCR_BINARY: ${{ runner.temp }}/opencodereview
@@ -61,7 +84,7 @@ jobs:
         if: always() && steps.review.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: dual-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          name: dual-review-${{ github.event.workflow_run.pull_requests[0].number }}-${{ github.event.workflow_run.head_sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dual-review-results/receipt.json
           if-no-files-found: error
           retention-days: 7
@@ -70,3 +93,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/automatic_dual_review.py publish
+      - name: Report the outcome of this run on the pull request
+        if: always() && steps.status.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_ID: ${{ steps.status.outputs.id }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          case "$JOB_STATUS" in
+            success) conclusion=success; title='Run finished; read dual-review-receipt for the result' ;;
+            cancelled) conclusion=cancelled; title='Run cancelled; no result' ;;
+            *) conclusion=failure; title='Not reviewed, or incomplete; open the run for the step that stopped' ;;
+          esac
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$CHECK_ID" -f status=completed \
+            -f conclusion="$conclusion" -f "output[title]=$title" \
+            -f "output[summary]=Execution status only. Not a review result or merge authorization." > /dev/null

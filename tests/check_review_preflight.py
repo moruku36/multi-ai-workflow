@@ -99,7 +99,7 @@ class ReviewPreflight(unittest.TestCase):
             h.git.side_effect = [b'', MERGE.encode(), DIFF, b'sample.py\0', TREE,
                                  str(auto.MAX_SNAPSHOT_BYTES + 1).encode()]
             with self.assertRaises(ValueError) as stopped:
-                auto.main()
+                auto.run_review(h.event['pull_request'], 'example/repo')
             self.assertEqual(str(stopped.exception), 'source snapshots exceed budget')
             h.collect.assert_called_once_with(auto.ROOT, BASE, HEAD)
             h.reserve.assert_not_called()
@@ -121,7 +121,7 @@ class ReviewPreflight(unittest.TestCase):
     def test_ready_collect_reserve_both_lanes_immutable(self):
         with offline() as h:
             ready(h)
-            auto.main()
+            auto.run_review(h.event['pull_request'], 'example/repo')
             self.assertEqual(h.order.mock_calls, [
                 call.collect(auto.ROOT, BASE, HEAD), call.reserve('example/repo', BASE, HEAD),
                 call.alibaba(Path('/offline/ocr'), SOURCES, attempt_deadline=ANY),
