@@ -52,10 +52,11 @@ these hold:
   the current base. A GitHub Actions Check must also be a job of the required workflow's own `pull_request`
   run on this head, and the PR may not change anything under `.github`. What that workflow runs outside
   `.github` is still the PR's own code. A dedicated App attests for itself; this system's own Checks and App never
-  count as CI. GitHub does not record which PR or base a run tested, so the workflow must plainly limit
-  `pull_request` to the default branch (`branches: [main]`, and `types` with at least `opened` and `synchronize` if
-  given), the run must be newer than the PR, and the PR must never have changed its base. Otherwise it is
-  `manual_required`. Called reusable workflows outside `.github` are not verified.
+  count as CI. **GitHub offers no immutable record of which PR and base an Actions run tested, so Actions CI is
+  always `manual_required`;** only a dedicated App's Check can lead to `pass`. Further reasons are reported when the
+  workflow does not plainly limit `pull_request` to the default branch (`branches: [main]`, optional `types`, no path
+  filter), the run is older than the PR or associated with another one, or the PR changed its base. They can only
+  reject evidence. Called reusable workflows outside `.github` are not verified.
 - The PR is not a draft, shares its head with no other PR, and is unchanged in the final readback.
 
 A human declares builders with `builder:<provider>` labels on the PR: `anthropic`, `google`, `openai`,
@@ -117,8 +118,10 @@ and AR-R3. The automatic-review findings (AR-1 to AR-5, RECHECK-1 to RECHECK-6, 
 One claim in RECHECK-1 did not match this repository: its `pull_request_target` runs report the PR head as
 `head_sha`. None of the fixes below is accepted live, and the hub and gate stay off:
 
-- **GATE-R1, GATE-R2 (from the review of that fix), fixed in source:** a run for another PR or base could count,
-  the hub's own receipt could be configured as CI, and a base retarget during evaluation went unnoticed.
+- **GATE-R1 (from the review of that fix), closed by restriction:** a run for another PR or base could count, and
+  GitHub's data cannot rule that out. Actions CI therefore always needs a human.
+- **GATE-R2, fixed in source:** the hub's own receipt could be configured as CI, and a base retarget during
+  evaluation went unnoticed.
 - **GATE-1 (blocking), fixed in source:** App ID and Check name did not prove which CI ran. Actions Checks are now
   traced to the required workflow's run and job, and changes under `.github` need a human.
 - **GATE-2 (blocking), removed by design:** an earlier `success` could outlive its evidence. The gate no longer

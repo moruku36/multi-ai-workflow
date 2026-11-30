@@ -48,9 +48,10 @@ Check名は`global-review/merge-gate`です。**`success`・`neutral`・`skipped
 - 必須CIがすべて期待Appからの明示的な`success`で、headが現在のbaseを含む。GitHub ActionsのCheckは、必須workflowが
   このheadで動かした`pull_request` runのjobでもあり、PRが`.github`を変更していないこと。そのworkflowが`.github`の外で
   実行するコードはPR自身のものである。専用Appは自身が証明者となる。このシステム自身のCheckとAppはCIとして数えない。
-  GitHubはrunがどのPR・baseを試験したかを記録しないため、workflowが`pull_request`を既定branchだけに明示的に限定し
-  （`branches: [main]`。`types`を書くなら`opened`と`synchronize`を含む）、runがPRより新しく、PRのbaseが一度も変わって
-  いないことを求める。満たさなければ`manual_required`。`.github`外の再利用workflowは検証しない。
+  **GitHubにはActionsのrunがどのPR・baseを試験したかの不変な記録がないため、ActionsのCIは常に`manual_required`とする。**
+  `pass`になり得るのは専用AppのCheckだけ。workflowが`pull_request`を既定branchだけに明示的に限定していない
+  （`branches: [main]`、任意の`types`、path filterなし）、runがPRより古い、別PRに関連付いている、PRのbaseが変わった場合は、
+  その理由も示す。これらは証拠を退けるためだけに使う。`.github`外の再利用workflowは検証しない。
 - draftでなく、同じheadを別PRと共有せず、書込み直前の再照合でも変化がない。
 
 実装者は、人がPRへ付けるlabel `builder:<provider>`で申告します。値は`anthropic`、`google`、`openai`、
@@ -109,8 +110,9 @@ OpenAI Codex（`gpt-6.2-sol`）による`73cd252..686c746`の事後レビュー�
 RECHECK-1の主張のうち1点は、このリポジトリの実測と一致しなかった（`pull_request_target`のrunの`head_sha`は
 PRのhead）。以下の修正はいずれもliveで未受入で、hubとgateはoffのままとします。
 
-- **GATE-R1・R2（その修正へのレビュー、sourceで修正済み）：** 別のPR・baseのrunが数えられ、hub自身のreceiptをCIに設定でき、
-  評価中のbase変更を見逃していた。
+- **GATE-R1（その修正へのレビュー、制限により解消）：** 別のPR・baseのrunが数えられ得て、GitHubの情報では否定できない。
+  そのためActionsのCIは常に人の確認とする。
+- **GATE-R2（sourceで修正済み）：** hub自身のreceiptをCIに設定でき、評価中のbase変更を見逃していた。
 - **GATE-1（blocking、sourceで修正済み）：** App IDとCheck名だけでは、どのCIが動いたかを証明できなかった。ActionsのCheckは
   必須workflowのrunとjobまで照合し、`.github`の変更は人の確認とする。
 - **GATE-2（blocking、設計から除去）：** 以前の`success`が証拠より長く残り得た。gateは`success`を出さない。

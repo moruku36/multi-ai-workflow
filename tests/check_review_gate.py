@@ -19,7 +19,8 @@ import review_merge_gate as gate
 NOW = support.utc("2030-01-02T12:00:00Z")
 BASE, HEAD, CONTROLLER = "a" * 40, "b" * 40, "9" * 40
 REPO = contracts.OWNER + "/sample-project"
-APP, CI_APP, OTHER_CI = 77, contracts.ACTIONS_APP, 901
+APP, CI_APP, OTHER_CI = 77, contracts.ACTIONS_APP, 901  # OTHER_CI is a dedicated CI App.
+BINDING = "ci_pull_request_binding_unavailable"
 PATH = ".github/workflows/tests.yml"
 PINNED = """name: Tests
 
@@ -38,8 +39,12 @@ LIMITS = support.load_config()["limits"]
 def rule(**changes):
     return {"full_name": REPO, "repository_id": 200, "minimum_reviewer_providers": 2,
             "minimum_independent_reviewers": 1,
-            "required_checks": [{"name": "unit tests", "app_id": CI_APP, "workflow_path": PATH}],
+            "required_checks": [{"name": "unit tests", "app_id": OTHER_CI, "workflow_path": None}],
             "accepted_controller_revisions": [], **changes}
+
+
+def actions_policy():
+    return policy(required_checks=[{"name": "unit tests", "app_id": CI_APP, "workflow_path": PATH}])
 
 
 def policy(**changes):
@@ -85,7 +90,7 @@ def receipt_row(report, app=APP, identity=None, **changes):
             "output": engine.check_summary(report, 48000), **changes}
 
 
-def ci_row(identity=10, app=CI_APP, **changes):
+def ci_row(identity=10, app=OTHER_CI, **changes):
     return {"id": identity, "name": "unit tests", "app": {"id": app}, "head_sha": HEAD,
             "status": "completed", "conclusion": "success", "trusted_run": True,
             "check_suite": {"id": 60}, **changes}
@@ -183,29 +188,41 @@ class DecisionCases(unittest.TestCase):
         self.check(evaluate(policy(required_checks=[])), "manual_required",
                    "required_ci_not_configured")
 
-    def test_ci_name_and_app_do_not_prove_which_workflow_ran(self):
+    def test_actions_ci_never_passes_without_a_human(self):
+        def actions(*rows, **changes):
+            return evaluate(actions_policy(), ci=list(rows or [ci_row(app=CI_APP)]), **changes)
+
+        # Even with every other condition met: the run is not bound to this PR.
+        result = actions()
+        self.check(result, "manual_required", BINDING)
+        self.assertEqual(result["reasons"], [BINDING])
         for value in (False, None, "true", 1):
-            self.check(evaluate(ci=[ci_row(trusted_run=value)]), "manual_required",
-                       "ci_provenance_unverified")
-        row = ci_row()
+            self.check(actions(ci_row(app=CI_APP, trusted_run=value)), "manual_required",
+                       "ci_provenance_unverified", BINDING)
+        row = ci_row(app=CI_APP)
         del row["trusted_run"]
-        self.check(evaluate(ci=[row]), "manual_required", "ci_provenance_unverified")
+        self.check(actions(row), "manual_required", "ci_provenance_unverified")
         # One genuine job never vouches for another Check of the same name.
-        self.check(evaluate(ci=[ci_row(), ci_row(11, trusted_run=False)]), "manual_required",
-                   "ci_provenance_unverified")
+        self.check(actions(ci_row(app=CI_APP), ci_row(11, app=CI_APP, trusted_run=False)),
+                   "manual_required", "ci_provenance_unverified")
         for value in (False, None, 1):
-            self.check(evaluate(definitions_unchanged=value), "manual_required",
+            self.check(actions(definitions_unchanged=value), "manual_required",
                        "ci_definition_changed")
         for value in (set(), {".github/workflows/other.yml"}):
-            self.check(evaluate(base_pinned=value), "manual_required", "ci_base_not_pinned")
+            self.check(actions(base_pinned=value), "manual_required", "ci_base_not_pinned")
         for value in (True, None, 0):
-            self.check(evaluate(retargeted=value), "manual_required",
+            self.check(actions(retargeted=value), "manual_required",
                        "pull_request_retargeted_or_unknown")
-        dedicated = policy(required_checks=[{"name": "unit tests", "app_id": OTHER_CI,
-                                             "workflow_path": None}])
-        row = ci_row(app=OTHER_CI)
+        # One Actions requirement among dedicated ones is enough to need a human.
+        mixed = policy(required_checks=[
+            {"name": "unit tests", "app_id": OTHER_CI, "workflow_path": None},
+            {"name": "lint", "app_id": CI_APP, "workflow_path": PATH}])
+        self.check(evaluate(mixed), "pending", BINDING)
+
+    def test_dedicated_app_is_its_own_attester(self):
+        row = ci_row()
         del row["trusted_run"]
-        self.check(evaluate(dedicated, ci=[row], definitions_unchanged=False, base_pinned=set(),
+        self.check(evaluate(ci=[row], definitions_unchanged=False, base_pinned=set(),
                             retargeted=True), "pass")
         # The App that publishes the reviews is not a separate CI.
         own = policy(required_checks=[{"name": "unit tests", "app_id": APP, "workflow_path": None}])
@@ -285,7 +302,7 @@ class DecisionCases(unittest.TestCase):
         self.check(evaluate(merge_base="c" * 40), "stale", "merge_base_changed",
                    "head_not_up_to_date_with_base")
         other = policy(required_checks=[
-            {"name": name, "app_id": CI_APP, "workflow_path": PATH} for name in ("unit tests", "lint")])
+            {"name": name, "app_id": OTHER_CI, "workflow_path": None} for name in ("unit tests", "lint")])
         self.check(evaluate(other, receipts=[receipt_row(receipt())]), "stale", "policy_changed")
         old = receipt(controller_sha="8" * 40)
         self.check(evaluate(receipts=[receipt_row(old)]), "stale", "controller_changed")
@@ -341,6 +358,8 @@ class ContractCases(unittest.TestCase):
             (line, ""), (line, "    branches: [release]\n"), (line, "    branches: [main, release]\n"),
             (line, "    branches: ['main']\n"), (line, "    branches: [ma*]\n"), (line, line + line),
             (line, "    branches:\n      - main\n"), (line, "    branches-ignore: [release]\n"),
+            (line, line + "    paths: [src]\n"), (line, line + "    paths-ignore: [docs]\n"),
+            (line, line + "    paths:\n      - src\n"), (line, line + "    unknown: x\n"),
             (line, line + "    branches-ignore: [x]\n"), (line, "   branches: [main]\n"),
             (line, "      branches: [main]\n"), (line, "    branches: [main] # x\n"),
             (types, "    types: [opened]\n"), (types, "    types: [synchronize]\n"),
@@ -402,7 +421,8 @@ class FakeGitHub:
         self.runs = {60: [{"id": 70, "path": PATH, "event": "pull_request", "head_sha": HEAD,
                            "status": "completed", "repository": {"id": 200},
                            "head_repository": {"id": 200}, "head_branch": "feature",
-                           "created_at": "2030-01-02T10:00:00Z"}]}
+                           "created_at": "2030-01-02T10:00:00Z", "pull_requests": [
+                               {"number": 7, "base": {"ref": "main"}, "head": {"sha": HEAD}}]}]}
         self.workflow = {"type": "file", "path": PATH, "encoding": "base64",
                          "content": base64.encodebytes(PINNED.encode()).decode()}
         self.events, self.more_events = [{"event": "labeled"}], False
@@ -459,12 +479,22 @@ class FakeGitHub:
 
 
 class PublicationCases(unittest.TestCase):
-    def run_gate(self, api, pulls=None):
-        rules = policy()
+    def run_gate(self, api, pulls=None, rules=None):
+        rules = rules or policy()
         return gate.run_repository(
             api, rules["repositories"][0], rules, limits=LIMITS,
             pulls=deepcopy(api.pulls if pulls is None else pulls), default_branch="main",
             app_id=APP, installation_id=100, controller_sha=CONTROLLER, now=NOW)
+
+    def actions(self, change):
+        """(state, reasons) with the required CI produced by GitHub Actions."""
+        api, rules = FakeGitHub(), actions_policy()
+        for row in api.rows["unit tests"]:
+            row["app"] = {"id": CI_APP}
+        api.rows[support.RECEIPT] = [receipt_row(receipt(rules))]
+        change(api)
+        counts, results = self.run_gate(api, rules=rules)
+        return next(iter(counts)), results[0]["reasons"]
 
     def last(self, api):
         row = api.writes[-1]
@@ -509,13 +539,7 @@ class PublicationCases(unittest.TestCase):
             self.assertNotIn(api.writes[-1]["conclusion"], ("success", "neutral", "skipped"))
 
     def test_required_check_is_traced_to_the_exact_workflow_job(self):
-        def outcome(change):
-            api = FakeGitHub()
-            change(api)
-            counts, results = self.run_gate(api)
-            return next(iter(counts)), results[0]["reasons"]
-
-        self.assertEqual(outcome(lambda api: None), ("pass", []))
+        self.assertEqual(self.actions(lambda api: None), ("manual_required", [BINDING]))
         run = {"path": ".github/workflows/other.yml"}, {"event": "push"}, {"event": "workflow_run"}, \
             {"event": "pull_request_target"}, {"head_sha": "c" * 40}, {"status": "in_progress"}, \
             {"repository": {"id": 201}}, {"head_repository": {"id": 201}}, \
@@ -534,17 +558,24 @@ class PublicationCases(unittest.TestCase):
                     lambda api: api.runs[60].append({**api.runs[60][0], "id": 71}),
                     lambda api: api.jobs[70].clear()]
         for change in changes:
-            state, reasons = outcome(change)
+            state, reasons = self.actions(change)
             self.assertEqual(state, "manual_required")
             self.assertIn("ci_provenance_unverified", reasons)
 
-    def test_run_for_another_pull_request_or_base_never_counts(self):
-        def outcome(change):
-            api = FakeGitHub()
-            change(api)
-            counts, results = self.run_gate(api)
-            return next(iter(counts)), results[0]["reasons"]
+    def test_run_that_github_associates_with_another_pull_request_is_rejected(self):
+        own = {"number": 7, "base": {"ref": "main"}, "head": {"sha": HEAD}}
+        for rows in ([{**own, "number": 8}], [{**own, "base": {"ref": "release"}}],
+                     [{**own, "head": {"sha": "c" * 40}}], [own, {**own, "number": 8}],
+                     [{}], [None], [{**own, "base": None}], [{**own, "head": None}], None, {}, "x"):
+            reasons = self.actions(lambda api, r=rows: api.runs[60][0].update(pull_requests=r))[1]
+            self.assertIn("ci_provenance_unverified", reasons)
+        # GitHub empties the list later. Neither that nor a match makes the run pass by itself.
+        for rows in ([], [own]):
+            self.assertEqual(
+                self.actions(lambda api, r=rows: api.runs[60][0].update(pull_requests=r)),
+                ("manual_required", [BINDING]))
 
+    def test_run_for_another_base_is_reported(self):
         def workflow(text):
             return lambda api: api.workflow.update(
                 content=base64.encodebytes(text.encode()).decode())
@@ -557,7 +588,7 @@ class PublicationCases(unittest.TestCase):
                        lambda api: api.workflow.update(content="%%%"),
                        lambda api: api.workflow.update(content=base64.b64encode(b"\xff").decode()),
                        lambda api: api.workflow.update(content=None)):
-            state, reasons = outcome(change)
+            state, reasons = self.actions(change)
             self.assertEqual(state, "manual_required")
             self.assertIn("ci_base_not_pinned", reasons)
         for change in (lambda api: api.events.append({"event": "base_ref_changed"}),
@@ -565,40 +596,28 @@ class PublicationCases(unittest.TestCase):
                        lambda api: api.events.append({"event": "base_ref_force_pushed"}),
                        lambda api: setattr(api, "more_events", True),
                        lambda api: api.events.extend([{"event": "labeled"}] * 99)):
-            state, reasons = outcome(change)
+            state, reasons = self.actions(change)
             self.assertEqual(state, "manual_required")
             self.assertIn("pull_request_retargeted_or_unknown", reasons)
-        self.assertEqual(outcome(lambda api: setattr(api, "events", [None]))[0], "error")
+        self.assertEqual(self.actions(lambda api: setattr(api, "events", [None]))[0], "error")
 
     def test_partial_listings_prove_nothing(self):
         for partial in ("workflow_runs", "jobs", "tree"):
-            api = FakeGitHub()
-            api.partial = partial
-            counts, results = self.run_gate(api)
-            self.assertEqual(counts, {"error": 1})
-            self.assertEqual(results[0]["reasons"], ["evaluation_failed"])
+            self.assertEqual(self.actions(lambda api, p=partial: setattr(api, "partial", p)),
+                             ("error", ["evaluation_failed"]))
 
     def test_any_change_under_dot_github_needs_a_human(self):
         for base, head in (("5" * 40, "7" * 40), (None, "5" * 40), ("5" * 40, None)):
-            api = FakeGitHub()
-            api.trees = {BASE: base, HEAD: head}
-            counts, results = self.run_gate(api)
-            self.assertEqual(counts, {"manual_required": 1})
-            self.assertIn("ci_definition_changed", results[0]["reasons"])
+            state, reasons = self.actions(
+                lambda api, b=base, h=head: setattr(api, "trees", {BASE: b, HEAD: h}))
+            self.assertEqual(state, "manual_required")
+            self.assertIn("ci_definition_changed", reasons)
 
     def test_dedicated_app_needs_no_actions_lookup(self):
         api = FakeGitHub()
-        rules = policy(required_checks=[{"name": "unit tests", "app_id": OTHER_CI,
-                                         "workflow_path": None}])
-        api.rows["unit tests"] = [{**api.rows["unit tests"][0], "app": {"id": OTHER_CI}}]
-        api.rows[support.RECEIPT] = [receipt_row(receipt(rules))]
         api.fail = "/actions/"
         api.workflow = None  # Never read for a dedicated App.
-        counts, _results = gate.run_repository(
-            api, rules["repositories"][0], rules, limits=LIMITS, pulls=deepcopy(api.pulls),
-            default_branch="main", app_id=APP, installation_id=100, controller_sha=CONTROLLER,
-            now=NOW)
-        self.assertEqual(counts, {"pass": 1})
+        self.assertEqual(self.run_gate(api)[0], {"pass": 1})
 
     def test_unreadable_evidence_replaces_an_earlier_decision(self):
         api = FakeGitHub()

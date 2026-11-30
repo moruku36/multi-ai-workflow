@@ -127,9 +127,9 @@ def ci_facts(rule, rows_by_name, *, base, merge_base, head, definitions_unchange
     of the required workflow, and the PR may not change anything under .github. What
     that workflow runs outside .github is still the PR's own code.
 
-    GitHub does not record which PR or base a run tested. A run counts only if its
-    workflow accepts no other base branch, it was created after this PR, and this PR
-    never changed its base. Otherwise a human decides.
+    GitHub offers no immutable record of which PR, base and head an Actions run tested:
+    two PRs may share a branch and commit at different times. These checks can only
+    reject evidence, so a human always confirms Actions CI; it never passes by itself.
     """
     evidence, states = [], set()
     if not rule["required_checks"]:
@@ -148,6 +148,7 @@ def ci_facts(rule, rows_by_name, *, base, merge_base, head, definitions_unchange
             # This App publishes the reviews; its own Checks are not separate CI.
             states.add(("manual_required", "ci_is_this_app"))
         if required["app_id"] == ACTIONS_APP:
+            states.add(("manual_required", "ci_pull_request_binding_unavailable"))
             if required["workflow_path"] not in base_pinned:
                 states.add(("manual_required", "ci_base_not_pinned"))
             if retargeted is not False:
@@ -307,8 +308,16 @@ def was_retargeted(api, full_name, number):
                                             "base_ref_force_pushed") for row in rows))
 
 
+def associated(rows, pr):
+    """False if GitHub names any other PR or base. A match is no proof: it can change later."""
+    return type(rows) is list and all(
+        type(row) is dict and row.get("number") == pr["number"]
+        and (row.get("base") or {}).get("ref") == pr["base"]["ref"]
+        and (row.get("head") or {}).get("sha") == pr["head"]["sha"] for row in rows)
+
+
 def trusted_run(api, full_name, row, required, head, repository_id, pr):
-    """True only if this Check is a job of the required workflow's own run on this head.
+    """False unless this Check is a job of the required workflow's own run on this head.
 
     A Check created through the API can carry any name and lands in an arbitrary suite
     of the same App, so the suite is not enough: the Check must be one of the run's jobs.
@@ -326,7 +335,8 @@ def trusted_run(api, full_name, row, required, head, repository_id, pr):
             or (run.get("repository") or {}).get("id") != repository_id
             or (run.get("head_repository") or {}).get("id") != repository_id
             or run.get("head_branch") != pr["head"]["ref"]
-            or utc(run.get("created_at")) < utc(pr["created_at"])):
+            or utc(run.get("created_at")) < utc(pr["created_at"])
+            or not associated(run.get("pull_requests"), pr)):
         return False
     jobs = listing(api, f"/repos/{full_name}/actions/runs/{positive(run.get('id'))}/jobs"
                    "?filter=latest&per_page=100", "jobs")

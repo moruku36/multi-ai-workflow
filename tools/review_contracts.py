@@ -163,7 +163,9 @@ def pinned_to_base(text, branch):
         body.append(line)
     branches = [line for line in body if re.match(r" *branches", line)]
     types = [line for line in body if re.match(r" *types", line)]
-    if branches != [f"    branches: [{branch}]"] or len(types) > 1:
+    # Path filters and anything else unexpected could suppress the run for this change.
+    if (branches != [f"    branches: [{branch}]"] or len(types) > 1
+            or len(body) != len(branches) + len(types)):
         return False
     if types:
         # Opening and pushing must both start a run, or an older one could stand alone.
