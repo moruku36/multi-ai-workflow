@@ -24,6 +24,8 @@ from check_review_preflight import BASE, HEAD, ready, offline
 
 ROOT = Path(__file__).resolve().parents[1]
 DAY = "2026-11-30"
+LIMIT = admission.MAX_RESERVATIONS_PER_UTC_DAY
+NEARLY_FULL = tuple(range(1, LIMIT))
 HTTP = http.client.HTTPConnection
 
 
@@ -143,18 +145,22 @@ class Admission(unittest.TestCase):
         admission.claim_slot(api, "example/repo", DAY, BASE + ":" + HEAD)
         return calls
 
-    def test_sixth_reservation_of_the_day_is_the_last(self):
+    def test_limit_fits_one_complete_listing(self):
+        # The ledger helper uses IDs 49 to 51 for this claim and its neighbours.
+        self.assertTrue(1 <= LIMIT < 49)
+
+    def test_last_reservation_of_the_day_is_the_limit(self):
         self.ledger([])
-        self.ledger([1, 2, 3, 4, 5])
-        for before in ([1, 2, 3, 4, 5, 6], list(range(1, 9))):
+        self.ledger(NEARLY_FULL)
+        for before in (range(1, LIMIT + 1), range(1, LIMIT + 3)):
             with self.assertRaises(ValueError):
                 self.ledger(before)
 
     def test_concurrent_writers_cannot_both_take_the_last_slot(self):
         # Another writer's entry appeared between the count and ours.
         with self.assertRaises(ValueError):
-            self.ledger([1, 2, 3, 4, 5], after=[49])
-        self.ledger([1, 2, 3, 4, 5], after=[51])
+            self.ledger(NEARLY_FULL, after=[49])
+        self.ledger(NEARLY_FULL, after=[51])
 
     def test_ledger_entry_is_read_back_exactly_from_a_complete_listing(self):
         for change in ({"id": 51}, {"name": "x"}, {"head_sha": HEAD}, {"external_id": "x"},
@@ -173,7 +179,7 @@ class Admission(unittest.TestCase):
     def test_exhausted_budget_stops_the_controller_before_reserving(self):
         with offline() as h:
             ready(h)
-            h.ledger[:] = [{"id": i} for i in range(6)]
+            h.ledger[:] = [{"id": i} for i in range(LIMIT)]
             self.stopped(h, "PREFLIGHT_REJECTED")
             h.reserve.assert_not_called()
 

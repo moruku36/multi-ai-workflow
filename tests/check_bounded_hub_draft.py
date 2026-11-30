@@ -9,6 +9,10 @@ import central_review_hub as hub
 
 
 class BoundedDraft(unittest.TestCase):
+    def test_automatic_review_daily_limit_is_the_approved_value(self):
+        # The other cases follow the constant. Change this only with the owner's approval.
+        self.assertEqual(auto.review_admission.MAX_RESERVATIONS_PER_UTC_DAY, 6)
+
     def test_serialized_payload_cumulative_and_request_caps(self):
         budget = auto.PayloadBudget(8, cumulative_bytes=65536)
         # Source character count is insufficient: JSON escaping expands bytes.
