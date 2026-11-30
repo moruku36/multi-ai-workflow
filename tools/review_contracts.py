@@ -17,14 +17,20 @@ OWNER = "moruku36"
 GATE = "global-review/merge-gate"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+ACTIONS_APP = 15368  # GitHub Actions: every workflow in a repository shares this App.
+WORKFLOW = re.compile(r"\.github/workflows/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.ya?ml\Z")
+# Checks this system publishes itself. None of them can be evidence of separate CI.
+OWN_CHECKS = frozenset((GATE, "dual-review-receipt", "dual-review-run", "central-review-reservation-v1"))
 NAME = re.compile(re.escape(OWNER) + r"/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\Z")
 
-# Internal state -> (Check status, conclusion). neutral/skipped never appear:
-# GitHub may treat either one as a satisfied required check.
+# Internal state -> (Check status, conclusion). success, neutral and skipped never appear:
+# GitHub may treat each as a satisfied required check. This gate is re-evaluated by
+# polling, so a published success could outlive its evidence (GATE-2); "pass" is
+# therefore information for a human and can never satisfy a merge requirement.
 CHECK_STATES = {
     "pending": ("queued", None),
     "running": ("in_progress", None),
-    "pass": ("completed", "success"),
+    "pass": ("completed", "action_required"),
     "findings": ("completed", "action_required"),
     "manual_required": ("completed", "action_required"),
     "error": ("completed", "failure"),
@@ -79,12 +85,20 @@ def validate_policy(policy):
         require(type(checks) is list and len(checks) <= 20)
         seen = set()
         for check in checks:
-            require(type(check) is dict and set(check) == {"name", "app_id"})
+            require(type(check) is dict and set(check) == {
+                "name", "app_id", "workflow_path", "commit_attestation"})
             name = check["name"]
             require(type(name) is str and 0 < len(name) <= 200 and name.isprintable()
-                    and name != GATE and name not in seen)
+                    and name not in OWN_CHECKS and name not in seen)
             seen.add(name)
             positive(check["app_id"])
+            # Actions Checks need the exact workflow; any other App has none to name. Only a
+            # dedicated App can be declared to test the commit itself, whatever the PR or base.
+            require(type(check["commit_attestation"]) is bool
+                    and not (check["commit_attestation"] and check["app_id"] == ACTIONS_APP))
+            path = check["workflow_path"]
+            require(type(path) is str and WORKFLOW.fullmatch(path) if check["app_id"] == ACTIONS_APP
+                    else path is None)
         revisions = row["accepted_controller_revisions"]
         require(type(revisions) is list and len(revisions) <= 20
                 and all(type(r) is str and SHA.fullmatch(r) for r in revisions))
@@ -118,6 +132,50 @@ def enrolled(policy, full_name):
         if row["full_name"].lower() == full_name.lower():
             return row
     return None
+
+
+def pinned_to_base(text, branch):
+    """True only if this workflow file plainly limits pull_request runs to one base branch.
+
+    Deliberately not a YAML parser: one literal block form is accepted and anything else
+    (quoted or duplicate keys, anchors, flow style, extra documents) is not proof.
+    """
+    if type(text) is not str or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}", branch):
+        return False
+    lines = text.replace("\r\n", "\n").split("\n")
+    if "\t" in text or "\r" in text.replace("\r\n", "") or any(
+            line.startswith(("---", "...", "%", "?", "'", '"')) for line in lines):
+        return False
+    starts = [i for i, line in enumerate(lines) if re.match(r"(on|true|On|ON)\s*:", line)]
+    if len(starts) != 1 or lines[starts[0]] != "on:":
+        return False
+    block = []
+    for line in lines[starts[0] + 1:]:
+        if line and not line.startswith((" ", "#")):
+            break
+        if line.strip() and not line.lstrip().startswith("#"):
+            block.append(line)
+    if any(re.search(r"[&*!{}<>|?'\"]", line) for line in block):
+        return False
+    keys = [i for i, line in enumerate(block) if re.match(r" *pull_request\s*:", line)]
+    if len(keys) != 1 or block[keys[0]] != "  pull_request:":
+        return False
+    body = []
+    for line in block[keys[0] + 1:]:
+        if not line.startswith("    "):
+            break
+        body.append(line)
+    branches = [line for line in body if re.match(r" *branches", line)]
+    types = [line for line in body if re.match(r" *types", line)]
+    # Path filters and anything else unexpected could suppress the run for this change.
+    if (branches != [f"    branches: [{branch}]"] or len(types) > 1
+            or len(body) != len(branches) + len(types)):
+        return False
+    if types:
+        # Opening and pushing must both start a run, or an older one could stand alone.
+        found = re.fullmatch(r"    types: \[([a-z_, ]+)\]", types[0])
+        return found is not None and {"opened", "synchronize"} <= set(found[1].replace(" ", "").split(","))
+    return True
 
 
 def policy_digest(policy, full_name):
@@ -162,11 +220,29 @@ def source_manifest(snapshots):
     return {"entries": entries, "digest": digest(entries)}
 
 
-def job_identity(*, installation_id, repository_id, pr_number, head_sha, base_sha,
+def lane_engines(lanes):
+    """Pinned engine identities recorded by two completed lanes, or None."""
+    try:
+        bug, security = lanes["alibaba"], lanes["cloudflare"]
+        require(re.fullmatch(r"[0-9a-f]{64}", bug["binary_sha256"]))
+        require(SHA.fullmatch(security["skill_revision"]))
+        models = bug["reviewer_model"], security["reviewer_model"]
+        require(all(type(m) is str and re.fullmatch(r"[a-z0-9._-]{1,64}", m) for m in models))
+        return {"bug": "opencodereview:" + bug["binary_sha256"] + ":" + models[0],
+                "security": "cloudflare-guidance:" + security["skill_revision"] + ":" + models[1]}
+    except Exception:
+        return None
+
+
+def job_identity(*, app_id, repository_id, pr_number, head_sha, base_sha,
                  merge_base_sha, policy_digest, controller_sha, engines,
                  source_manifest_digest):
-    """Design section 5 projection. Transport and display metadata stay out."""
-    for value in (installation_id, repository_id, pr_number):
+    """Design section 5 projection. Transport and display metadata stay out.
+
+    The App ID stands in for the installation: it is public on every Check, while an
+    installation ID is account-specific and would appear in step environments and logs.
+    """
+    for value in (app_id, repository_id, pr_number):
         positive(value)
     for value in (head_sha, base_sha, merge_base_sha, controller_sha):
         require(type(value) is str and SHA.fullmatch(value))
@@ -174,7 +250,7 @@ def job_identity(*, installation_id, repository_id, pr_number, head_sha, base_sh
         require(type(value) is str and DIGEST.fullmatch(value))
     require(type(engines) is dict and set(engines) == {"bug", "security"}
             and all(type(v) is str and 0 < len(v) <= 200 for v in engines.values()))
-    identity = {"schema_version": 2, "installation_id": installation_id,
+    identity = {"schema_version": 3, "app_id": app_id,
                 "repository_id": repository_id, "pr_number": pr_number,
                 "head_sha": head_sha, "base_sha": base_sha,
                 "merge_base_sha": merge_base_sha, "policy_digest": policy_digest,

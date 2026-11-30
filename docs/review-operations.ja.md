@@ -37,35 +37,47 @@ observe／gateは[別workflow](../.github/workflows/central-review-observe.yml)�
 
 ## 3. 集約gateの判定
 
-Check名は`global-review/merge-gate`です。次をすべて満たす場合だけ`success`になります。
+Check名は`global-review/merge-gate`です。**`success`・`neutral`・`skipped`は出さない**ため、mergeの必須条件を満たせません。
+次をすべて満たす場合だけ判定が`pass`になり、人が見るための`action_required`として表示します。
 
-- 期待するAppのreceiptが、現在のbase先端・head・merge-base・policy・controllerに一致する。
+- 期待するAppのreceiptが、現在のbase先端・head・merge-base・policy・controllerに一致し、Checkの結論が本文と合い、
+  生成側が記録したidentity（App・repo・PR・commit・policy・controller・engine・source）のdigestが評価対象と等しい。
+  identity自体は公開しない。
 - 両laneが完了し、identity（engine・source manifest）が揃い、指摘とgapが0件。
 - 異なるreviewer providerがpolicyの数だけあり（既定2）、申告された実装者のどれとも異なるものが
   `minimum_independent_reviewers`（決定値1）以上ある。
-- 必須CIがすべて期待Appからの明示的な`success`で、headが現在のbaseを含む。
+- 必須CIがすべて期待Appからの明示的な`success`で、headが現在のbaseを含む。GitHub ActionsのCheckは、必須workflowが
+  このheadで動かした`pull_request` runのjobでもあり、PRが`.github`を変更していないこと。そのworkflowが`.github`の外で
+  実行するコードはPR自身のものである。このシステム自身のCheckとAppはCIとして数えない。
+  **GitHubにはActionsのrunがどのPR・baseを試験したかの不変な記録がないため、ActionsのCIは常に`manual_required`の理由を加える。**
+  専用AppのCheckも、policyで`commit_attestation`を設定しない限り同じ理由を加える。設定するのは、Checkがcommit自体を試験し、
+  結果が起動元のPRやbaseに依存しない場合だけとする。gateはこの申告を検証しない。`pass`になり得るのはこのCheckだけ。
+  Actionsでは、workflowが`pull_request`を既定branchだけに明示的に限定していない
+  （`branches: [main]`、任意の`types`、path filterなし）、runがPRより古い、別PRに関連付いている、PRのbaseが変わった場合は、
+  その理由も示す。これらは証拠を退けるためだけに使う。`.github`外の再利用workflowは検証しない。
 - draftでなく、同じheadを別PRと共有せず、書込み直前の再照合でも変化がない。
 
-実装者は、人がPRへ付けるlabel `builder:<provider>`で申告します。値は`anthropic`、`google`、`openai`、
-`xiaomi`、`human`、`automation`で、共同実装なら複数付けます。未申告・未知の値は`manual_required`です。
+実装者は、人がPRへ付けるlabel `builder:<provider>@<head SHAの先頭12桁>`で、headごとに申告します。値は`anthropic`、`google`、`openai`、
+`xiaomi`、`human`で、共同実装なら複数付けます。未申告・未知の値は`manual_required`です。どのproviderが書いたかを
+示さない`automation`も同じです。
 
 | 実装者 | 独立したレビュアー | 判定（必要数1） |
 |---|---|---|
-| `anthropic`、`google`、`human`、`automation` | Xiaomi、OpenAI | 条件を満たす |
+| `anthropic`、`google`、`human` | Xiaomi、OpenAI | 条件を満たす |
 | `openai`（Codexなど） | Xiaomiのみ | 条件を満たす |
 | `xiaomi` | OpenAIのみ | 条件を満たす |
 | `openai`と`xiaomi`の両方 | なし | `manual_required` |
 
-labelは申告であって証明ではありません。PRを変更できる主体は付けられるため、申告は独立レビュアーを
-減らす方向にだけ効きます。pushしてもlabelは残るので、実装者が変わったら付け直してください。
+labelは信頼して受け取る申告であって証明ではなく、PRを変更できる主体なら付けられます。有効な申告があって初めて独立性を
+判定でき、申告されたproviderは独立レビュアーの数から除かれます。pushしてもlabelは残るため、以前のheadのlabelは無視し、新しいheadは人が付けるまで未申告です。
 
 判定が変わった時だけ新しいCheckを追記し、過去の結果は編集しません。証拠を読めない場合に
-以前の`success`を`failure`で置き換えるのは、gateがPR一覧と自身の履歴を読める間だけです。
-読めなければ以前の`success`が残ります（下記GATE-2）。fork・非default宛てPRにはCheckを作りません。
-`success`は承認ではなく、mergeは人が決めます。
+以前の判定を`failure`で置き換えるのは、gateがPR一覧と自身の履歴を読める間だけです。
+読めなければ以前の判定が表示され続けますが、それが`success`であることはありません。fork・非default宛てPRにはCheckを作りません。
+`pass`は承認ではなく、mergeは人が決めます。
 
-限界：再評価はpoll間隔に依存します。baseが動いてから次のpollまで古い`success`が残るため、
-必須化する場合は「strict up-to-date」も必須です。webhook ingress（P2）と修正handoff（P3）は
+限界：再評価はpoll間隔に依存するため、判定は古いことがあります。mergeの必須条件にするには、merge時に現在の証拠を
+再確認し、失敗時に閉じる強制が必要ですが未実装です。gateは助言だけです。webhook ingress（P2）と修正handoff（P3）は
 host・予算・承認者が未決のため未実装です。
 
 ### レビュアーの契約
@@ -91,7 +103,7 @@ HTTPエラーは状態番号だけを`provider_http_status`へ残します。Ope
 費用の概算（単価は入力$1・出力$5／100万token、2026-11-30確認）：入力約3万・出力4千tokenで約$0.05。
 要求上限いっぱい（入力を6.5万tokenと仮定）かつ出力上限で約$0.15。実測値ではなく、金額の強制上限でもありません。
 
-### 有効化を妨げる未解決の指摘
+### 事後レビューの指摘
 
 OpenAI Codex（`gpt-6.2-sol`）による`73cd252..686c746`の事後レビューと、`9492908`の再確認（2026-11-30）。
 再確認では最初の修正が不完全と判定された。`fd90d80`の3回目の確認ではF1〜F4が必須、F5・F6が任意とされた。
@@ -99,14 +111,18 @@ OpenAI Codex（`gpt-6.2-sol`）による`73cd252..686c746`の事後レビュー�
 自動レビューへの指摘（AR-1〜5、RECHECK-1〜6、F1〜F6、AR-R1〜R3）は、
 [自動レビューの手順](automatic-dual-review.ja.md#呼出し上限と再試行)に記す限界つきでsourceで対応した。liveでの受入はない。
 RECHECK-1の主張のうち1点は、このリポジトリの実測と一致しなかった（`pull_request_target`のrunの`head_sha`は
-PRのhead）。以下は未修正で、hubとgateはoffのままとします。
+PRのhead）。以下の修正はいずれもliveで未受入で、hubとgateはoffのままとします。
 
-- **GATE-1（blocking）：** App IDとCheck名だけでは、どのCIが動いたかを証明できない。PRが変更できるworkflowは、
-  同じAppから同じ名前のCheckを出せる。
-- **GATE-2（blocking）：** PR一覧の取得失敗、gate履歴の読取り不能、builder labelの変更では、以前の`success`が
-  残り得る。このCheckをmergeの必須条件にしない。
-- **GATE-3（important）：** 結論が`failure`のCheckでもreceiptを受理し得る。またidentityを、生成側が書いた値と
-  照合せず、現在のPRから計算している。
+- **GATE-R1（その修正へのレビュー、制限により解消）：** 別のPR・baseのrunが数えられ得て、GitHubの情報では否定できない。
+  そのためActionsのCIは常に人の確認とする。
+- **GATE-R2（sourceで修正済み）：** hub自身のreceiptをCIに設定でき、評価中のbase変更を見逃していた。
+- **GATE-1（blocking、sourceで修正済み）：** App IDとCheck名だけでは、どのCIが動いたかを証明できなかった。ActionsのCheckは
+  必須workflowのrunとjobまで照合し、`.github`の変更は人の確認とする。
+- **実装者label（最終確認、sourceで修正済み）：** 別の実装者のpush後も申告が残っていた。headごとの申告に変更した。
+- **GATE-2（blocking、設計から除去）：** 以前の`success`が証拠より長く残り得た。gateは`success`を出さない。
+  merge時の強制は未実装のため、このCheckをmergeの必須条件にしない。
+- **GATE-3（important、sourceで修正済み）：** receiptのCheckの結論は本文と一致しなければならない。生成側が正規のidentityを
+  記録し、gateが照合する。`builder:automation`は未申告として扱う。
 - **HUB-1（important、sourceで修正済み）：** 署名済みone-shot envelopeをstepの環境変数で渡しており、runnerがログへ
   出していた。event fileから読み、jobの条件には別のflagを使うよう変更した。
 
@@ -119,23 +135,30 @@ PRのhead）。以下は未修正で、hubとgateはoffのままとします。
 1. PRのレビューとmerge。`hub-offline`がUbuntu上で成功することを確認する。
    `main`宛てPRの作成とpushは既存の自動レビュー（**有料**）を起動する。
 2. **observe（無料）**：Actions variable `CENTRAL_REVIEW_OBSERVE=true`を設定し、手動dispatch。
+   先にAppのinstallation IDをActions secret `APP_INSTALLATION_MASK`へ登録する。認証情報ではないが、token actionがログへ
+   出し得るため、登録済みsecretを伏せるrunnerの機能を使う。未登録またはdebugログ有効なら、3つのjobはtokenを要求する前に
+   停止する。誤った値は検出できないため、installationの設定ページから写す。
    `status: COMPLETE`と件数を確認する。これでApp権限とinstallation範囲も確かめられる。
 3. **単発レビュー（有料、最大9 HTTP試行）**：`config/central-one-shot-trust.json`へ公開鍵を登録し、
    [単発手順](central-one-shot.ja.md)の署名envelopeで小さいPR 1件を受け入れる。
    OIDC・JWKS・台帳の実受入はここで初めて成立する。
-4. **gate（無料）**：`config/review-policy.json`に1 repoを登録し、`gate_mode: shadow`と
-   `CENTRAL_REVIEW_GATE=true`を設定する。失敗・skip・別App同名CheckがGitHub上で通らないことを確認する。
-5. **必須化**：対象repoのrulesetで同Checkを期待App固定・strictで必須にし、mergeが実際に
-   拒否されることを確認する。bypass actorも人が確認する。
+4. **gate（無料）**：AppへActionsの読取り権限を付け、`config/review-policy.json`に1 repoを登録し、`gate_mode: shadow`と
+   `CENTRAL_REVIEW_GATE=true`を設定する。失敗・skip・別App・API作成のActions同名Checkをshadow evaluatorが通さないことを、実Checkで確認する。
+   GitHub自身の必須Checkはskipを受け入れるため、その動作の確認にはならない。設定した専用AppのCheckは、
+   `commit_attestation`がある場合だけ受け入れる。
+5. **必須化しない**：このCheckは`success`を出さないため、必須にすると全てのmergeが止まる。
+   merge時の強制は未実装。
 6. **定期レビュー（有料、1日最大6予約）**：config両フラグをtrueにし、その時点のUTC時刻を
    `CENTRAL_REVIEW_SINCE`へ、最後に`CENTRAL_REVIEW_ENABLED=true`を設定する。
 
-policyの1件の形（値は例。`app_id`は対象repoのCI Checkから確認する）：
+policyの1件の形（値は例。`app_id`は対象repoのCI Checkから確認する。`workflow_path`はGitHub Actions（15368）では必須、
+ほかのAppでは`null`。`commit_attestation`はGitHub Actionsでは`false`に限る）：
 
 ```json
 {"full_name": "moruku36/example", "repository_id": 1,
  "minimum_reviewer_providers": 2, "minimum_independent_reviewers": 1,
- "required_checks": [{"name": "check", "app_id": 1}],
+ "required_checks": [{"name": "check", "app_id": 15368, "workflow_path": ".github/workflows/ci.yml",
+                      "commit_attestation": false}],
  "accepted_controller_revisions": []}
 ```
 

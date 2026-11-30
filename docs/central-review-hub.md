@@ -31,7 +31,8 @@ quality acceptance.
    The token can access private installation repositories even though discovery
    excludes them; protect the hub and App key accordingly.
 2. In the hub alone, configure Actions variable `APP_ID` and secret
-   `APP_PRIVATE_KEY`. Keep the existing `MIMO_API_KEY` secret in the hub alone.
+   `APP_PRIVATE_KEY`, and the installation ID as secret `APP_INSTALLATION_MASK` so that
+   the runner masks it in logs. Keep the existing `MIMO_API_KEY` secret in the hub alone.
    No target workflow, key, setting, or code-policy change is required per target.
    The pinned App-token action receives the owner and deliberately omits
    `repositories`, giving discovery access to the whole installation. It explicitly

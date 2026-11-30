@@ -25,6 +25,16 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
+      - name: Require the installation mask
+        env:
+          INSTALLATION_MASK: ${{ secrets.APP_INSTALLATION_MASK }}
+        # The token action can log the installation ID when it fails or under debug logging.
+        # As a registered secret the runner masks it; without that, no token is requested.
+        run: |
+          if [[ "${RUNNER_DEBUG:-}" == 1 || ! "$INSTALLATION_MASK" =~ ^[1-9][0-9]{5,15}$ ]]; then
+            echo 'blocked: installation mask missing or debug logging enabled'
+            exit 1
+          fi
       - name: Create read-only installation token
         id: app-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
@@ -37,7 +47,6 @@ jobs:
       - name: Build coverage and protection ledger
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          INSTALLATION_ID: ${{ steps.app-token.outputs.installation-id }}
           APP_ID: ${{ vars.APP_ID }}
           CENTRAL_REVIEW_OBSERVE: ${{ vars.CENTRAL_REVIEW_OBSERVE }}
           CENTRAL_REVIEW_SINCE: ${{ vars.CENTRAL_REVIEW_SINCE }}
@@ -54,6 +63,16 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
+      - name: Require the installation mask
+        env:
+          INSTALLATION_MASK: ${{ secrets.APP_INSTALLATION_MASK }}
+        # The token action can log the installation ID when it fails or under debug logging.
+        # As a registered secret the runner masks it; without that, no token is requested.
+        run: |
+          if [[ "${RUNNER_DEBUG:-}" == 1 || ! "$INSTALLATION_MASK" =~ ^[1-9][0-9]{5,15}$ ]]; then
+            echo 'blocked: installation mask missing or debug logging enabled'
+            exit 1
+          fi
       - name: Create installation token with Checks write
         id: app-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
@@ -64,10 +83,11 @@ jobs:
           permission-contents: read
           permission-pull-requests: read
           permission-checks: write
+          # Read only: proves which workflow run and job produced a required Check.
+          permission-actions: read
       - name: Publish shadow aggregate gates
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          INSTALLATION_ID: ${{ steps.app-token.outputs.installation-id }}
           APP_ID: ${{ vars.APP_ID }}
           CENTRAL_REVIEW_GATE: ${{ vars.CENTRAL_REVIEW_GATE }}
         run: python3 -B tools/central_review_observe.py gate

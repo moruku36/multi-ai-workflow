@@ -27,7 +27,8 @@ workflowと実連携の実PR受入は未実施です。[中央config](../config/
    **All repositories** でインストールします。同じinstallationの現在・将来の
    リポジトリが対象です。探索ではprivateを除外しますが、token自体はinstallationの
    privateにもアクセスできるため、hubとApp秘密鍵を保護してください。
-2. hubだけにActions variable `APP_ID`とsecret `APP_PRIVATE_KEY`を設定します。
+2. hubだけにActions variable `APP_ID`とsecret `APP_PRIVATE_KEY`を設定し、
+   ログで伏せられるようinstallation IDをsecret `APP_INSTALLATION_MASK`へ登録します。
    既存secret `MIMO_API_KEY`もhubだけに保持します。対象ごとのworkflow・鍵・設定・
    コード方針の変更は不要です。固定したApp-token actionにはownerを渡し、
    `repositories`を意図的に省略してinstallation全体を探索できるようにします。
