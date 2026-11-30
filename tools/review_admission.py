@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-MAX_RESERVATIONS_PER_UTC_DAY = 6  # Same bound as the central hub.
+MAX_RESERVATIONS_PER_UTC_DAY = 30  # Owner decision, 2026-11-30. The central hub keeps its own.
 DAY_MARGIN = timedelta(minutes=15)  # The job is cancelled after 10.
 RECEIPT = 'dual-review-receipt'
 LEDGER = 'dual-review-budget-'
@@ -98,7 +98,7 @@ def require_daily_budget(api, repository, day):
 
 
 def claim_slot(api, repository, day, identity):
-    """Write first, then count: of concurrent writers only the first six may spend."""
+    """Write first, then count: concurrent writers beyond the daily limit may not spend."""
     name = LEDGER + day
     slot = api('POST', f'/repos/{repository}/check-runs', {
         'name': name, 'head_sha': LEDGER_COMMIT, 'external_id': identity,
