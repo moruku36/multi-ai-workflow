@@ -677,16 +677,20 @@ def run_review(pr, repository):
         save(output / 'receipt.json', report)
 
 
+def entry(argv):
+    if argv == ['publish']:
+        publish()
+    elif argv == ['verify-signal']:
+        current_signal()
+    elif not argv:
+        main()
+    else:
+        raise ValueError('unknown entry point')
+
+
 if __name__ == '__main__':
     try:
-        if sys.argv[1:] == ['publish']:
-            publish()
-        elif sys.argv[1:] == ['verify-signal']:
-            current_signal()
-        elif not sys.argv[1:]:
-            main()
-        else:
-            raise ValueError('unknown entry point')
+        entry(sys.argv[1:])
     except Exception:
         print('Review blocked or outcome unknown. Inspect receipt/check; do not blindly rerun.')
         raise SystemExit(1)

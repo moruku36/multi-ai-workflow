@@ -57,7 +57,11 @@ was of the earlier version. Live acceptance of this version remains outstanding.
    exact head. A single successful smoke run does not establish general
    coverage or recovery from later failures.
 
-Missing activation or secret fails visibly. Fork PRs are skipped and never spend:
+Once a signal is delivered, every run adds a `dual-review-run` Check to the PR's head: in progress
+at the start, then success, failure or cancelled. Missing activation or secrets, rejections and
+crashes therefore show on the PR. It is execution status only; the result is `dual-review-receipt`.
+If GitHub never delivers the signal, no such Check appears: treat its absence as not reviewed. Drafts
+are not reviewed until they are marked ready. Fork PRs are skipped and never spend:
 only same-repository heads, which already required write access, are reviewed. PRs to other base branches and
 local uncommitted edits are not covered. No schedules, push trigger or auto-merge.
 
