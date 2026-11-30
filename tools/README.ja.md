@@ -14,6 +14,10 @@
 
 `dual_review.py` はAlibaba＋Cloudflareの同一base/headの依頼を作成し、結果の記録状態を確認します。Cloudflare公式スキル一式をリポジトリ内に固定導入しています。このツールはレビュアーを起動しません。[手順・制約・未実装アダプター](../docs/dual-review.ja.md)を参照してください。
 
+## 自動レビュー
+
+`automatic_dual_review.py`がPRのcontrollerです。`review_admission.py`は課金の可否を判定して日次の台帳を管理し、`review_response.py`はproviderの応答をCLIへ渡す前に作り直し、`review_lane_worker.py`は各laneを、期限で強制終了するprocessで動かします。[上限と有効化](../docs/automatic-dual-review.ja.md)を参照してください。
+
 ## 中央ハブ
 
 `central_review_hub.py`（有料レビュー）と`central_review_observe.py`（無料の台帳・shadow gate）は既定で無効です。[運用手順](../docs/review-operations.ja.md)を参照してください。
