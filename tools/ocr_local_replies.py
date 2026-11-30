@@ -24,6 +24,8 @@ GROUPING_USER = (
     '\n\n\nRespond with a JSON array, where "files" holds the integer indices shown in brackets '
     'beside each file:\n[{"label": "short theme description", "files": [0, 1]}]')
 ENTRY = re.compile(r'\[([0-9]{1,2})\] (?:ADDED|MODIFIED|RENAMED)   (.+) \(\+[0-9]+/-[0-9]+\)\Z')
+NO_OTHER_FILES = ('Other files changed in this update (not in this review group):\n'
+                  '<other_changed_files>\n\n</other_changed_files>\n\n')
 MAX_FILES_PER_GROUP = 10  # The CLI's own limit.
 # Serialized diff bytes per group. A request is capped at 65,536 bytes and also holds
 # about 12 KiB of prompt and rules and the replies of earlier rounds.
@@ -36,7 +38,10 @@ def digest(text):
 
 
 def serialized(text):
-    return len(json.dumps(text, ensure_ascii=False).encode())
+    """Bytes of the text in the CLI's request. Measured with the pinned build: its encoder
+    differs from json.dumps only in escaping U+2028 and U+2029 (six bytes, not three)."""
+    extra = 3 * (text.count('\u2028') + text.count('\u2029'))
+    return len(json.dumps(text, ensure_ascii=False).encode()) + extra
 
 
 def groups(paths, sizes):
@@ -83,9 +88,9 @@ def answer(payload, sizes):
                            for files in groups(paths, sizes)])
     length, expected = PLAN_SYSTEM_PREFIX
     if digest(system[:length]) == expected:
-        # One group holding every file keeps its plan; several groups cannot afford it.
-        whole = all(f'<file path="{path}">\n' in user for path in sizes)
-        return None if whole else NO_PLAN
+        # One group holding every file keeps its plan; several groups cannot afford it. The
+        # prompt starts with the files outside the group, before any text from the diff.
+        return None if user.startswith(NO_OTHER_FILES) else NO_PLAN
     return None
 
 
