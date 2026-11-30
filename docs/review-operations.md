@@ -43,8 +43,8 @@ satisfy a merge requirement. Its decision is `pass`, shown for a human as `actio
 these hold:
 
 - The expected App's receipt matches the current base tip, head, merge base, policy and controller, its Check
-  conclusion agrees with its body, and the identity its producer recorded (installation, repository, PR,
-  commits, policy, controller, engines, sources) equals the one being evaluated.
+  conclusion agrees with its body, and the digest its producer recorded of the identity (installation, repository,
+  PR, commits, policy, controller, engines, sources) equals the one being evaluated. The identity itself is not published.
 - Both lanes completed, identity (engines, source manifest) is whole, findings and gaps are zero.
 - There are as many distinct reviewer providers as the policy requires (2), and at least
   `minimum_independent_reviewers` (decided: 1) of them differ from every declared builder.
@@ -53,13 +53,14 @@ these hold:
   run on this head, and the PR may not change anything under `.github`. What that workflow runs outside
   `.github` is still the PR's own code. A dedicated App attests for itself; this system's own Checks and App never
   count as CI. **GitHub offers no immutable record of which PR and base an Actions run tested, so Actions CI is
-  always `manual_required`;** only a dedicated App's Check can lead to `pass`. Further reasons are reported when the
+  never enough: it always adds a `manual_required` reason;** only a dedicated App's Check can lead to `pass`. Further reasons are reported when the
   workflow does not plainly limit `pull_request` to the default branch (`branches: [main]`, optional `types`, no path
   filter), the run is older than the PR or associated with another one, or the PR changed its base. They can only
   reject evidence. Called reusable workflows outside `.github` are not verified.
 - The PR is not a draft, shares its head with no other PR, and is unchanged in the final readback.
 
-A human declares builders with `builder:<provider>` labels on the PR: `anthropic`, `google`, `openai`,
+A human declares builders for one head with `builder:<provider>@<first 12 digits of the head SHA>` labels on
+the PR: `anthropic`, `google`, `openai`,
 `xiaomi` or `human`, several for joint work. Undeclared or unknown is `manual_required`; so is
 `automation`, which does not say which provider wrote the change.
 
@@ -71,7 +72,8 @@ A human declares builders with `builder:<provider>` labels on the PR: `anthropic
 | Both `openai` and `xiaomi` | None | `manual_required` |
 
 A label is a declaration, not proof: anyone able to edit the PR can set one, so it only ever removes
-reviewers from the independent count. Labels survive a push; relabel when the builder changes.
+reviewers from the independent count. Labels survive a push, so a label for an earlier head is ignored and the
+new head is undeclared until a human labels it.
 
 A new Check is appended only when the decision changes; earlier results are never edited.
 Unreadable evidence replaces an earlier decision with `failure` while the gate can still list the PR and
@@ -124,6 +126,8 @@ One claim in RECHECK-1 did not match this repository: its `pull_request_target` 
   evaluation went unnoticed.
 - **GATE-1 (blocking), fixed in source:** App ID and Check name did not prove which CI ran. Actions Checks are now
   traced to the required workflow's run and job, and changes under `.github` need a human.
+- **Builder label (from the final check), fixed in source:** a declaration survived a push by another builder. It is
+  now bound to one head.
 - **GATE-2 (blocking), removed by design:** an earlier `success` could outlive its evidence. The gate no longer
   reports `success`. Merge-time enforcement remains unimplemented: do not require the Check for merging.
 - **GATE-3 (important), fixed in source:** the receipt's Check conclusion must agree with its body, the producer

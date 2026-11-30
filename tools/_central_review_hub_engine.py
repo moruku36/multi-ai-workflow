@@ -283,13 +283,14 @@ class Hub:
             return dict(self.aggregate)
 
     def identity(self, repository, number, base, head, report):
-        """The canonical identity this run actually reviewed; (None, None) if not enrolled.
+        """Digest of the canonical identity this run actually reviewed; None if not enrolled.
 
-        Observed values only. The gate compares them, so it never has to assume which
-        pull request, repository or installation an existing receipt was made for.
+        Observed values only. The gate compares digests, so it never has to assume which
+        pull request, repository or installation an existing receipt was made for, and
+        the public receipt does not expose the installation ID.
         """
         if report["policy_digest"] is None or self.installation_id is None:
-            return None, None
+            return None
         repo = object_api(self.api, "GET", f"/repos/{repository}")
         require(repo.get("full_name") == repository)
         return job_identity(
@@ -297,7 +298,7 @@ class Hub:
             pr_number=number, head_sha=head, base_sha=base, merge_base_sha=report["base_sha"],
             policy_digest=report["policy_digest"], controller_sha=report["controller_sha"],
             engines=lane_engines(report["lanes"]),
-            source_manifest_digest=report["source_manifest_digest"])
+            source_manifest_digest=report["source_manifest_digest"])[1]
 
     def target_seconds(self):
         """Worst-case wall time of one target: fetch, both lanes and Check writes."""
@@ -512,10 +513,10 @@ class Hub:
                         stale = moved or current(self.api, repository, number, since) != (base, head)
                     except Exception:
                         stale = True  # Unverifiable current revision is a failure.
-                    report["identity"] = report["identity_digest"] = None
+                    report["identity_digest"] = None
                     if complete and not stale:
                         try:
-                            report["identity"], report["identity_digest"] = self.identity(
+                            report["identity_digest"] = self.identity(
                                 repository, number, base, head, report)
                         except Exception:
                             pass  # The gate rejects a receipt without its identity.

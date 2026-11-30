@@ -309,13 +309,17 @@ class HubLivenessCases(unittest.TestCase):
         repository_id = h.memory.repositories[0]["id"] = 4242
         self.assertEqual(controller.run(ENV)["completed"], 1)
         saved = report(h.receipts()[0])
-        expected, digest = contracts.job_identity(
+        _identity, digest = contracts.job_identity(
             installation_id=100, repository_id=repository_id, pr_number=pull()["number"],
             head_sha=HEAD, base_sha=BASE, merge_base_sha=saved["base_sha"],
             policy_digest=saved["policy_digest"], controller_sha=REVISION,
             engines=contracts.lane_engines(saved["lanes"]),
             source_manifest_digest=saved["source_manifest_digest"])
-        self.assertEqual((saved["identity"], saved["identity_digest"]), (expected, digest))
+        self.assertEqual(saved["identity_digest"], digest)
+        # The public receipt carries the digest only, not the account's numbers.
+        self.assertNotIn("identity", saved)
+        self.assertNotIn("installation_id", json.dumps(saved))
+        self.assertNotIn("4242", json.dumps(saved))
 
     def test_identity_is_absent_rather_than_guessed(self):
         for lanes, attributes in ((None, {"policy": None}), (None, {"installation_id": None}),
@@ -324,7 +328,7 @@ class HubLivenessCases(unittest.TestCase):
             h, controller = self.identified(lanes, **attributes)
             controller.run(ENV)
             saved = report(h.receipts()[0])
-            self.assertEqual((saved["identity"], saved["identity_digest"]), (None, None))
+            self.assertIsNone(saved["identity_digest"])
             self.assertEqual(saved["status"], "BOTH_RECORDED_NOT_ACCEPTED")
 
     def test_unreadable_or_renamed_repository_leaves_the_identity_out(self):
@@ -347,7 +351,7 @@ class HubLivenessCases(unittest.TestCase):
             controller.run(ENV)
             saved = report(h.receipts()[0])
             self.assertEqual(state["reads"], 2)
-            self.assertEqual((saved["identity"], saved["identity_digest"]), (None, None))
+            self.assertIsNone(saved["identity_digest"])
 
     def test_installation_id_is_numeric_or_absent(self):
         self.assertEqual(hub.installation_id({"INSTALLATION_ID": "100"}), 100)

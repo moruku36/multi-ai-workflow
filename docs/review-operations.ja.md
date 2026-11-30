@@ -41,20 +41,21 @@ Check名は`global-review/merge-gate`です。**`success`・`neutral`・`skipped
 次をすべて満たす場合だけ判定が`pass`になり、人が見るための`action_required`として表示します。
 
 - 期待するAppのreceiptが、現在のbase先端・head・merge-base・policy・controllerに一致し、Checkの結論が本文と合い、
-  生成側が記録したidentity（installation・repo・PR・commit・policy・controller・engine・source）が評価対象と等しい。
+  生成側が記録したidentity（installation・repo・PR・commit・policy・controller・engine・source）のdigestが評価対象と等しい。
+  identity自体は公開しない。
 - 両laneが完了し、identity（engine・source manifest）が揃い、指摘とgapが0件。
 - 異なるreviewer providerがpolicyの数だけあり（既定2）、申告された実装者のどれとも異なるものが
   `minimum_independent_reviewers`（決定値1）以上ある。
 - 必須CIがすべて期待Appからの明示的な`success`で、headが現在のbaseを含む。GitHub ActionsのCheckは、必須workflowが
   このheadで動かした`pull_request` runのjobでもあり、PRが`.github`を変更していないこと。そのworkflowが`.github`の外で
   実行するコードはPR自身のものである。専用Appは自身が証明者となる。このシステム自身のCheckとAppはCIとして数えない。
-  **GitHubにはActionsのrunがどのPR・baseを試験したかの不変な記録がないため、ActionsのCIは常に`manual_required`とする。**
+  **GitHubにはActionsのrunがどのPR・baseを試験したかの不変な記録がないため、ActionsのCIは常に`manual_required`の理由を加える。**
   `pass`になり得るのは専用AppのCheckだけ。workflowが`pull_request`を既定branchだけに明示的に限定していない
   （`branches: [main]`、任意の`types`、path filterなし）、runがPRより古い、別PRに関連付いている、PRのbaseが変わった場合は、
   その理由も示す。これらは証拠を退けるためだけに使う。`.github`外の再利用workflowは検証しない。
 - draftでなく、同じheadを別PRと共有せず、書込み直前の再照合でも変化がない。
 
-実装者は、人がPRへ付けるlabel `builder:<provider>`で申告します。値は`anthropic`、`google`、`openai`、
+実装者は、人がPRへ付けるlabel `builder:<provider>@<head SHAの先頭12桁>`で、headごとに申告します。値は`anthropic`、`google`、`openai`、
 `xiaomi`、`human`で、共同実装なら複数付けます。未申告・未知の値は`manual_required`です。どのproviderが書いたかを
 示さない`automation`も同じです。
 
@@ -66,7 +67,7 @@ Check名は`global-review/merge-gate`です。**`success`・`neutral`・`skipped
 | `openai`と`xiaomi`の両方 | なし | `manual_required` |
 
 labelは申告であって証明ではありません。PRを変更できる主体は付けられるため、申告は独立レビュアーを
-減らす方向にだけ効きます。pushしてもlabelは残るので、実装者が変わったら付け直してください。
+減らす方向にだけ効きます。pushしてもlabelは残るため、以前のheadのlabelは無視し、新しいheadは人が付けるまで未申告です。
 
 判定が変わった時だけ新しいCheckを追記し、過去の結果は編集しません。証拠を読めない場合に
 以前の判定を`failure`で置き換えるのは、gateがPR一覧と自身の履歴を読める間だけです。
@@ -115,6 +116,7 @@ PRのhead）。以下の修正はいずれもliveで未受入で、hubとgateは
 - **GATE-R2（sourceで修正済み）：** hub自身のreceiptをCIに設定でき、評価中のbase変更を見逃していた。
 - **GATE-1（blocking、sourceで修正済み）：** App IDとCheck名だけでは、どのCIが動いたかを証明できなかった。ActionsのCheckは
   必須workflowのrunとjobまで照合し、`.github`の変更は人の確認とする。
+- **実装者label（最終確認、sourceで修正済み）：** 別の実装者のpush後も申告が残っていた。headごとの申告に変更した。
 - **GATE-2（blocking、設計から除去）：** 以前の`success`が証拠より長く残り得た。gateは`success`を出さない。
   merge時の強制は未実装のため、このCheckをmergeの必須条件にしない。
 - **GATE-3（important、sourceで修正済み）：** receiptのCheckの結論は本文と一致しなければならない。生成側が正規のidentityを

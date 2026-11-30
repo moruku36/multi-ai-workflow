@@ -65,7 +65,7 @@ def receipt(rules=None, base=BASE, head=HEAD, merge_base=BASE, **changes):
                         "cloudflare": {**lane, "reviewer_provider": "openai",
                                        "reviewer_model": "gpt-6.1-terra",
                                        "skill_revision": "2" * 40}}, **changes}
-    if "identity" not in changes:
+    if "identity_digest" not in changes:
         bind(report)
     return report
 
@@ -73,13 +73,13 @@ def receipt(rules=None, base=BASE, head=HEAD, merge_base=BASE, **changes):
 def bind(report, **changes):
     """What the producer records: the identity of exactly what it reviewed."""
     engines = contracts.lane_engines(report["lanes"])
-    report["identity"] = report["identity_digest"] = None
+    report["identity_digest"] = None
     if engines is not None and report["policy_digest"]:
-        report["identity"], report["identity_digest"] = contracts.job_identity(**{**dict(
+        report["identity_digest"] = contracts.job_identity(**{**dict(
             installation_id=100, repository_id=200, pr_number=7, head_sha=report["head_sha"],
             base_sha=report["base_tip_sha"], merge_base_sha=report["base_sha"],
             policy_digest=report["policy_digest"], controller_sha=report["controller_sha"],
-            engines=engines, source_manifest_digest=report["source_manifest_digest"]), **changes})
+            engines=engines, source_manifest_digest=report["source_manifest_digest"]), **changes})[1]
     return report
 
 
@@ -96,8 +96,10 @@ def ci_row(identity=10, app=OTHER_CI, **changes):
             "check_suite": {"id": 60}, **changes}
 
 
-def labels(*names):
-    return [{"name": name} for name in names]
+def labels(*names, head=HEAD):
+    """'builder:x' becomes a declaration for this head; anything else stays as written."""
+    return [{"name": name + "@" + head[:12] if re.fullmatch("builder:[a-z]+", name) else name}
+            for name in names]
 
 
 def pull(number=7, head=HEAD, base=BASE, **changes):
@@ -153,9 +155,31 @@ class DecisionCases(unittest.TestCase):
                       labels("builder:anthropic", "builder:unknown"), labels("Builder:openai"),
                       # 'automation' does not say which provider wrote the change.
                       labels("builder:automation"), labels("builder:openai", "builder:automation"),
-                      None, [{"name": None}], ["builder:anthropic"]):
+                      None, [{"name": None}], ["builder:anthropic"],
+                      # Without a head, or for another head, it says nothing about this one.
+                      [{"name": "builder:anthropic"}], labels("builder:anthropic", head="c" * 40),
+                      [{"name": "builder:anthropic@"}], [{"name": "builder:anthropic@" + HEAD}],
+                      [{"name": "builder:anthropic@" + HEAD[:11]}],
+                      [{"name": "builder:anthropic@" + HEAD[:12].upper()}],
+                      [{"name": "builder:anthropic@" + HEAD[:12] + "\n"}],
+                      # One unclear declaration makes the whole set unclear.
+                      labels("builder:anthropic") + [{"name": "builder:openai"}]):
             self.check(evaluate(pr=pull(labels=value)), "manual_required",
                        "builder_provider_undeclared")
+
+    def test_declaration_never_carries_over_to_a_push_by_another_builder(self):
+        strict = policy(minimum_independent_reviewers=2)
+        before = labels("builder:anthropic", head="c" * 40)
+        self.check(evaluate(strict, pr=pull(labels=before)), "manual_required",
+                   "builder_provider_undeclared")
+        # The new builder is declared for this head; the old declaration is ignored.
+        result = evaluate(strict, pr=pull(labels=before + labels("builder:openai")))
+        self.check(result, "manual_required", "not_enough_independent_reviewers")
+        self.assertEqual(result["declared_builders"], ["openai"])
+        for head in (None, "", HEAD[:12], 5):
+            self.assertIsNone(gate.declared_builders({"labels": labels("builder:anthropic"),
+                                                      "head": {"sha": head}}))
+        self.assertIsNone(gate.declared_builders({"labels": labels("builder:anthropic")}))
 
     def test_receipts_from_another_reviewer_contract_are_stale(self):
         for lane, change in (("cloudflare", {"reviewer_provider": "xiaomi",
@@ -244,16 +268,15 @@ class DecisionCases(unittest.TestCase):
                        "identity_mismatch")
         # An older receipt for the same base and head never transfers to a later PR.
         self.check(evaluate(pr=pull(8)), "stale", "identity_mismatch")
-        for change in ({"identity": None}, {"identity_digest": None}, {"identity": "x"},
-                       {"identity": None, "identity_digest": None}):
-            report = receipt()
-            report.update(change)
-            self.check(evaluate(receipts=[receipt_row(report)]), "error", "identity_not_recorded")
-        for change in ({"identity_digest": "sha256:" + "0" * 64},
-                       {"identity": {**receipt()["identity"], "extra": 1}}):
-            report = receipt()
-            report.update(change)
-            self.check(evaluate(receipts=[receipt_row(report)]), "stale", "identity_mismatch")
+        for value in (None, 5, [], {}):
+            self.check(evaluate(receipts=[receipt_row(receipt(identity_digest=value))]), "error",
+                       "identity_not_recorded")
+        report = receipt()
+        del report["identity_digest"]
+        self.check(evaluate(receipts=[receipt_row(report)]), "error", "identity_not_recorded")
+        for value in ("", "sha256:" + "0" * 64):
+            self.check(evaluate(receipts=[receipt_row(receipt(identity_digest=value))]), "stale",
+                       "identity_mismatch")
 
     def test_receipt_source_and_outcome_failures(self):
         self.check(evaluate(receipts=[]), "pending", "review_not_recorded")
@@ -566,8 +589,12 @@ class PublicationCases(unittest.TestCase):
         own = {"number": 7, "base": {"ref": "main"}, "head": {"sha": HEAD}}
         for rows in ([{**own, "number": 8}], [{**own, "base": {"ref": "release"}}],
                      [{**own, "head": {"sha": "c" * 40}}], [own, {**own, "number": 8}],
-                     [{}], [None], [{**own, "base": None}], [{**own, "head": None}], None, {}, "x"):
-            reasons = self.actions(lambda api, r=rows: api.runs[60][0].update(pull_requests=r))[1]
+                     [{}], [None], [{**own, "base": None}], [{**own, "head": None}], None, {}, "x",
+                     *([{**own, side: value}] for side in ("base", "head")
+                       for value in ("x", 5, True, ["x"], 1.5))):
+            state, reasons = self.actions(
+                lambda api, r=rows: api.runs[60][0].update(pull_requests=r))
+            self.assertEqual(state, "manual_required")
             self.assertIn("ci_provenance_unverified", reasons)
         # GitHub empties the list later. Neither that nor a match makes the run pass by itself.
         for rows in ([], [own]):

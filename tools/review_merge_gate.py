@@ -98,7 +98,7 @@ def review_facts(rows, *, app_id, base, head, now):
 def independence_facts(report, rule, builders):
     """Builder-relative independence; an undeclared builder never satisfies it.
 
-    Builders come from human-applied 'builder:<provider>' labels. They are a
+    Builders come from human-applied 'builder:<provider>@<head>' labels. They are a
     declaration, not proof, so they only ever remove reviewers from the count.
     """
     for lane in LANES:
@@ -210,7 +210,7 @@ def evaluate(*, pr, base, merge_base, rule, rules_digest, rows_by_name, receipts
                 or not SHA.fullmatch(str(report.get("controller_sha")))):
             states.add(("error", "identity_incomplete"))
         else:
-            expected, identity_digest = job_identity(
+            _identity, identity_digest = job_identity(
                 installation_id=installation_id, repository_id=rule["repository_id"],
                 pr_number=pr["number"], head_sha=head, base_sha=base,
                 merge_base_sha=merge_base, policy_digest=rules_digest,
@@ -218,9 +218,10 @@ def evaluate(*, pr, base, merge_base, rule, rules_digest, rows_by_name, receipts
                 source_manifest_digest=manifest)
             # Compare with what the producer recorded. Recomputing alone would attribute
             # any receipt for this base and head to whichever PR is being evaluated.
-            if type(report.get("identity")) is not dict or report.get("identity_digest") is None:
+            # Only the digest is published: the identity holds account-specific numbers.
+            if type(report.get("identity_digest")) is not str:
                 states.add(("error", "identity_not_recorded"))
-            elif (report["identity"] != expected or report["identity_digest"] != identity_digest):
+            elif report["identity_digest"] != identity_digest:
                 states.add(("stale", "identity_mismatch"))
     state = decide(states)
     return {"schema_version": 1, "state": state, "reasons": sorted({r for _s, r in states}),
@@ -312,8 +313,9 @@ def associated(rows, pr):
     """False if GitHub names any other PR or base. A match is no proof: it can change later."""
     return type(rows) is list and all(
         type(row) is dict and row.get("number") == pr["number"]
-        and (row.get("base") or {}).get("ref") == pr["base"]["ref"]
-        and (row.get("head") or {}).get("sha") == pr["head"]["sha"] for row in rows)
+        and type(row.get("base")) is dict and row["base"].get("ref") == pr["base"]["ref"]
+        and type(row.get("head")) is dict and row["head"].get("sha") == pr["head"]["sha"]
+        for row in rows)
 
 
 def trusted_run(api, full_name, row, required, head, repository_id, pr):

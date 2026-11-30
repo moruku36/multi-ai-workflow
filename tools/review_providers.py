@@ -40,11 +40,21 @@ def keys_present(environ):
 
 
 def declared_builders(pr):
-    """Providers declared by 'builder:<provider>' labels, or None if undeclared/invalid."""
-    labels = pr.get("labels")
-    if type(labels) is not list or not all(
-            type(row) is dict and type(row.get("name")) is str for row in labels):
+    """Providers declared for exactly this head, or None if undeclared or unclear.
+
+    A label is 'builder:<provider>@<first 12 digits of the head SHA>'. Labels survive a
+    push, so one for an earlier head says nothing about who built this one and is ignored.
+    """
+    labels, head = pr.get("labels"), (pr.get("head") or {}).get("sha")
+    if (type(labels) is not list or type(head) is not str
+            or not re.fullmatch(r"[0-9a-f]{40}", head)
+            or not all(type(row) is dict and type(row.get("name")) is str for row in labels)):
         return None
-    found = {row["name"][len(BUILDER_LABEL):] for row in labels
-             if row["name"].startswith(BUILDER_LABEL)}
+    found = set()
+    for name in (row["name"] for row in labels if row["name"].startswith(BUILDER_LABEL)):
+        match = re.fullmatch(r"builder:([a-z]{1,20})@([0-9a-f]{12})", name)
+        if match is None:
+            return None
+        if match[2] == head[:12]:
+            found.add(match[1])
     return sorted(found) if found and found <= BUILDERS else None
