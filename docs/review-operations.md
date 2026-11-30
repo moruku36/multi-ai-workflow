@@ -111,8 +111,8 @@ One claim in RECHECK-1 did not match this repository: its `pull_request_target` 
   changed builder label. Do not require the Check for merging.
 - **GATE-3 (important):** a receipt whose Check concluded `failure` can be accepted, and its identity is
   computed from the current PR instead of verified against the one the producer wrote.
-- **HUB-1 (important):** the signed one-shot envelope is passed as a step environment value, which the runner
-  logs. Fix before step 3.
+- **HUB-1 (important), fixed in source:** the signed one-shot envelope was passed as a step environment value,
+  which the runner logs. It is now read from the event file, and the job condition uses a separate flag.
 
 ## 4. Activation order (owner actions)
 

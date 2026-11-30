@@ -212,6 +212,14 @@ class Workflow(unittest.TestCase):
         # It must never be mistaken for, or overwrite, the review receipt.
         self.assertNotIn('name=dual-review-receipt', self.review)
 
+    def test_both_status_steps_link_the_run_log_in_the_summary(self):
+        url = ('RUN_URL: ${{ github.server_url }}/${{ github.repository }}'
+               '/actions/runs/${{ github.run_id }}')
+        for step in (self.steps[0], self.steps[-1]):
+            self.assertIn(url, step)
+            self.assertIn('-f "output[summary]=[Open the run log]($RUN_URL).', step)
+            self.assertNotIn('details_url=', step)
+
     def test_signal_is_verified_before_the_keys_and_the_cli(self):
         order = [self.steps.index(self.named(text)) for text in (
             'id: status', 'AUTOMATIC_REVIEW_ENABLED }}', 'actions/checkout@',
