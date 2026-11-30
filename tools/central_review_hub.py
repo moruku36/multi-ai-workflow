@@ -67,10 +67,12 @@ def one_shot_text(environ):
     inputs = strict_json(raw).get("inputs")
     if not isinstance(inputs, dict):
         return ""
-    flag = inputs.get("one_shot")
+    flag, text = inputs.get("one_shot"), inputs.get("one_shot_envelope")
     if flag is not True and flag != "true":
+        # An envelope authorizes exactly one target. Never drop it and run the recurring
+        # pass instead, which may review unrelated targets.
+        require(text is None or text == "")
         return ""
-    text = inputs.get("one_shot_envelope")
     require(isinstance(text, str) and text)
     return text
 

@@ -58,7 +58,16 @@ class OneShotInputCases(unittest.TestCase):
         for flag in ("true", True):
             self.assertEqual(self.text({"inputs": {**inputs, "one_shot": flag}}), "signed")
         for flag in ("false", False, "", None, "True", 1, 1.0, "yes", ["true"]):
-            self.assertEqual(self.text({"inputs": {**inputs, "one_shot": flag}}), "")
+            for empty in ("", None):
+                self.assertEqual(self.text({"inputs": {
+                    "one_shot": flag, "one_shot_envelope": empty}}), "")
+            # A signed one-target request never turns into a recurring run.
+            for text in ("signed", " ", 0, False, [], {}):
+                with self.assertRaises(hub.Blocked):
+                    self.text({"inputs": {"one_shot": flag, "one_shot_envelope": text}})
+        with self.assertRaises(hub.Blocked):
+            self.text({"inputs": {"one_shot_envelope": "signed"}})
+        self.assertEqual(self.text({"inputs": {"one_shot": "false"}}), "")
         for event in ({}, {"inputs": None}, {"inputs": []}, {"inputs": {}}):
             self.assertEqual(self.text(event), "")
         for name in ("schedule", "push", "", "workflow_run"):
@@ -81,6 +90,21 @@ class OneShotInputCases(unittest.TestCase):
                 patch("builtins.print") as printed:
             self.assertEqual(hub.main(), 0)
         self.assertEqual(json.loads(printed.call_args.args[0])["status"], "DISABLED")
+
+    def test_forgotten_flag_stops_even_when_recurring_reviews_are_enabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "event.json"
+            path.write_text(json.dumps({"inputs": {"one_shot": "false",
+                                                   "one_shot_envelope": "signed"}}))
+            with patch.dict(hub.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch",
+                                             "GITHUB_EVENT_PATH": str(path),
+                                             "CENTRAL_REVIEW_ENABLED": "true"}, clear=True), \
+                    patch.object(hub, "load_config", side_effect=AssertionError("config")), \
+                    patch.object(hub, "Hub", side_effect=AssertionError("hub")), \
+                    patch("builtins.print") as printed:
+                self.assertEqual(hub.main(), 1)
+        result = json.loads(printed.call_args.args[0])
+        self.assertEqual((result["status"], result["reservations"]), ("BLOCKED_OR_UNKNOWN", 0))
 
     def test_main_uses_exactly_the_dispatched_envelope(self):
         with tempfile.TemporaryDirectory() as tmp:
