@@ -64,6 +64,9 @@ Checkの作成に失敗した場合は付かないため、無い場合は未レ
 1イベントにつきAlibabaは失敗込み最大8HTTP、1要求64KiB・出力2,048tokens、
 Cloudflareは最大1HTTP、1要求192KiB・完了16,384tokens（推論分を含む）です。
 socket timeoutはMiMo 30秒・Terra 180秒、Alibaba process 150秒、job全体10分。
+固定版CLIは4ファイル以上の分け方をモデルに尋ね、小さなグループに分かれると8回を使い切り得ます。そのため分け方は
+relayがサイズだけで答え、グループが複数なら個別の計画も省きます。どちらも固定版のpromptと完全一致した場合だけで、
+送信も課金もせず、receiptの`local_replies`に数えます。CLIが位置を特定できない指摘は、追加で1回を使います。
 各laneは、GitHub tokenと他方のprovider keyを環境変数から除いたworkerで動き（forkはメモリを隔離しません）、MiMo 175秒・Terra 185秒で子processごと
 強制終了します。終了時に送信済みの要求は課金され得ます。上流への自動再試行・redirect追従はありません。
 セキュリティ側の要求サイズは予約前に確認します。予約はUTCの1日あたり最大30件です

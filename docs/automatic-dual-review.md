@@ -71,7 +71,11 @@ local uncommitted edits are not covered. No schedules, push trigger or auto-merg
 Per eligible event: Alibaba at most 8 HTTP attempts (including failures), 64 KiB
 request body, 2,048 output tokens/request; Cloudflare at most 1 HTTP attempt,
 192 KiB request body, 16,384 completion tokens including reasoning. Socket timeouts
-are 30s (MiMo) and 180s (Terra), the Alibaba process 150s, the entire job 10min. Each
+are 30s (MiMo) and 180s (Terra), the Alibaba process 150s, the entire job 10min. The pinned CLI would ask the model how to group
+four or more files and could spend the eight attempts on many small groups; the relay answers that
+grouping question itself, by size only, and skips the separate plan when there is more than one
+group. Both are recognized by the exact pinned prompt, are not sent or charged, and are counted as
+`local_replies` in the receipt. A comment the CLI cannot locate still costs an extra attempt. Each
 lane runs in a worker that removes the GitHub token and the other provider key from its
 environment (a fork does not isolate memory) and is killed with its children after
 175s (MiMo) or 185s (Terra). A request already sent when a worker dies may still be billed.

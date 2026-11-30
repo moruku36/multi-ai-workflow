@@ -29,6 +29,6 @@ jobs:
           check_bounded_hub_draft check_central_hub_engine check_central_hub_readback
           check_central_review_hub check_central_review_live_acceptance
           check_central_review_readiness check_hub_operational check_one_shot_integration
-          check_one_shot_review_regressions check_openai_guidance check_pr57_route_repair
+          check_one_shot_review_regressions check_ocr_local_replies check_openai_guidance check_pr57_route_repair
           check_review_admission check_review_gate check_review_inventory
           check_review_observe check_review_preflight check_review_trigger check_review_request_compat check_review_response_reason
