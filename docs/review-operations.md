@@ -51,9 +51,11 @@ these hold:
 - Every required CI Check is an explicit `success` from the expected App, and the head contains
   the current base. A GitHub Actions Check must also be a job of the required workflow's own `pull_request`
   run on this head, and the PR may not change anything under `.github`. What that workflow runs outside
-  `.github` is still the PR's own code. A dedicated App attests for itself; this system's own Checks and App never
+  `.github` is still the PR's own code. This system's own Checks and App never
   count as CI. **GitHub offers no immutable record of which PR and base an Actions run tested, so Actions CI is
-  never enough: it always adds a `manual_required` reason;** only a dedicated App's Check can lead to `pass`. Further reasons are reported when the
+  never enough: it always adds a `manual_required` reason.** A dedicated App's Check adds it too, unless the policy sets
+  `commit_attestation`. Set that only if the Check tests the commit itself and its result does not depend on the PR or
+  base it was started for; the gate does not verify the declaration. Only such a Check can lead to `pass`. Further reasons are reported for Actions when the
   workflow does not plainly limit `pull_request` to the default branch (`branches: [main]`, optional `types`, no path
   filter), the run is older than the PR or associated with another one, or the PR changed its base. They can only
   reject evidence. Called reusable workflows outside `.github` are not verified.
@@ -144,26 +146,31 @@ Confirm each stage before the next. One stage's success does not authorize the n
 1. Review and merge the PR, with `hub-offline` passing on Ubuntu. Opening or pushing a PR to
    `main` starts the existing automatic review, which is **paid**.
 2. **Observe (free):** set Actions variable `CENTRAL_REVIEW_OBSERVE=true` and dispatch manually.
+   First register the App's installation ID as Actions secret `APP_INSTALLATION_MASK`. It is not a credential: the token
+   action can log it, and the runner masks registered secrets. Without it, or with debug logging, all three jobs stop
+   before requesting a token. A wrong value is not detected, so copy it from the installation's settings page.
    Check for `status: COMPLETE` and the counts. This also confirms App access and installation scope.
 3. **One-shot review (paid, at most 9 HTTP attempts):** register a public key in
    `config/central-one-shot-trust.json` and accept one small PR with a signed envelope, following
    the [one-shot guide](central-one-shot.md). Only this accepts live OIDC, JWKS and the ledger.
 4. **Gate (free):** grant the App read access to Actions, enroll one repository in
-   `config/review-policy.json`, then set `gate_mode: shadow` and `CENTRAL_REVIEW_GATE=true`. Confirm on GitHub
-   that failed, skipped, other-App and API-created Actions Checks of the same name do not pass. A Check that the
-   configured dedicated App creates is its attestation and is accepted.
+   `config/review-policy.json`, then set `gate_mode: shadow` and `CENTRAL_REVIEW_GATE=true`. Confirm with real Checks
+   that the shadow evaluator does not pass failed, skipped, other-App and API-created Actions Checks of the same name.
+   This says nothing about GitHub's own required Checks, which accept skipped ones. A Check of the configured dedicated
+   App is accepted only with `commit_attestation`.
 5. **Do not require it:** the Check never reports `success`. Requiring it would block every merge, and
    enforcement at merge time is not implemented.
 6. **Recurring review (paid, at most 6 reservations a day):** set both config flags true, set
    `CENTRAL_REVIEW_SINCE` to the current UTC time, and set `CENTRAL_REVIEW_ENABLED=true` last.
 
 One policy entry (example values; read `app_id` from the target repository's CI Check; `workflow_path` is
-required for GitHub Actions, 15368, and `null` for any other App):
+required for GitHub Actions, 15368, and `null` for any other App; `commit_attestation` must be `false` for GitHub Actions):
 
 ```json
 {"full_name": "moruku36/example", "repository_id": 1,
  "minimum_reviewer_providers": 2, "minimum_independent_reviewers": 1,
- "required_checks": [{"name": "check", "app_id": 15368, "workflow_path": ".github/workflows/ci.yml"}],
+ "required_checks": [{"name": "check", "app_id": 15368, "workflow_path": ".github/workflows/ci.yml",
+                      "commit_attestation": false}],
  "accepted_controller_revisions": []}
 ```
 

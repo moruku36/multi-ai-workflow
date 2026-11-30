@@ -130,6 +130,8 @@ def ci_facts(rule, rows_by_name, *, base, merge_base, head, definitions_unchange
     GitHub offers no immutable record of which PR, base and head an Actions run tested:
     two PRs may share a branch and commit at different times. These checks can only
     reject evidence, so a human always confirms Actions CI; it never passes by itself.
+    The same holds for a dedicated App, unless the policy declares that its Check attests
+    the commit itself and so does not depend on the PR or base it was started for.
     """
     evidence, states = [], set()
     if not rule["required_checks"]:
@@ -147,8 +149,9 @@ def ci_facts(rule, rows_by_name, *, base, merge_base, head, definitions_unchange
         if required["app_id"] == app_id:
             # This App publishes the reviews; its own Checks are not separate CI.
             states.add(("manual_required", "ci_is_this_app"))
-        if required["app_id"] == ACTIONS_APP:
+        if required["app_id"] == ACTIONS_APP or required["commit_attestation"] is not True:
             states.add(("manual_required", "ci_pull_request_binding_unavailable"))
+        if required["app_id"] == ACTIONS_APP:
             if required["workflow_path"] not in base_pinned:
                 states.add(("manual_required", "ci_base_not_pinned"))
             if retargeted is not False:

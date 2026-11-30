@@ -4,8 +4,11 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
+import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from unittest.mock import patch
@@ -367,6 +370,44 @@ class HubLivenessCases(unittest.TestCase):
                 self.assertNotIn(name, text, path.name)
         for path in sorted((root / "tools").glob("*.py")):
             self.assertNotIn("INSTALLATION_ID", path.read_text(encoding="utf-8"), path.name)
+
+    def test_every_token_is_requested_only_behind_the_installation_mask(self):
+        root = Path(__file__).resolve().parents[1]
+        guards = []
+        for path in sorted((root / ".github/workflows").glob("*.yml")):
+            steps = re.split(r"(?m)^      - ", path.read_text(encoding="utf-8"))
+            for before, step in zip(steps, steps[1:]):
+                if "create-github-app-token" in step:
+                    guards.append(before)
+                    self.assertNotRegex(step, r"(?m)^        if:")
+        self.assertEqual((len(guards), len(set(guards))), (3, 1))
+        guard = guards[0]
+        self.assertIn("INSTALLATION_MASK: ${{ secrets.APP_INSTALLATION_MASK }}\n", guard)
+        for name in ("if:", "continue-on-error", "shell:"):
+            self.assertNotRegex(guard, r"(?m)^        " + name)
+        self.assertTrue(guard.startswith("name: Require the installation mask\n"))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "runs the step's own script")
+    def test_the_installation_mask_step_blocks_without_printing_the_value(self):
+        root = Path(__file__).resolve().parents[1]
+        text = (root / ".github/workflows/central-review-hub.yml").read_text(encoding="utf-8")
+        step = text.split("- name: Require the installation mask\n", 1)[1].split("      - name:", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+
+        def run(**environ):
+            done = subprocess.run(["bash", "-e", "-c", script], env=environ, timeout=20,
+                                  capture_output=True, text=True)
+            for value in environ.values():
+                if len(value) > 3:
+                    self.assertNotIn(value, done.stdout + done.stderr)
+            return done.returncode
+
+        self.assertEqual(run(INSTALLATION_MASK="12345678"), 0)
+        self.assertEqual(run(INSTALLATION_MASK="12345678", RUNNER_DEBUG="0"), 0)
+        self.assertEqual(run(INSTALLATION_MASK="12345678", RUNNER_DEBUG="1"), 1)
+        self.assertEqual(run(), 1)
+        for value in ("", "0", "12345", "01234567", "1234567x", "12345678\n9", "1" * 17, " 12345678"):
+            self.assertEqual(run(INSTALLATION_MASK=value), 1)
 
 
 if __name__ == "__main__":

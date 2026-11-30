@@ -48,9 +48,11 @@ Check名は`global-review/merge-gate`です。**`success`・`neutral`・`skipped
   `minimum_independent_reviewers`（決定値1）以上ある。
 - 必須CIがすべて期待Appからの明示的な`success`で、headが現在のbaseを含む。GitHub ActionsのCheckは、必須workflowが
   このheadで動かした`pull_request` runのjobでもあり、PRが`.github`を変更していないこと。そのworkflowが`.github`の外で
-  実行するコードはPR自身のものである。専用Appは自身が証明者となる。このシステム自身のCheckとAppはCIとして数えない。
+  実行するコードはPR自身のものである。このシステム自身のCheckとAppはCIとして数えない。
   **GitHubにはActionsのrunがどのPR・baseを試験したかの不変な記録がないため、ActionsのCIは常に`manual_required`の理由を加える。**
-  `pass`になり得るのは専用AppのCheckだけ。workflowが`pull_request`を既定branchだけに明示的に限定していない
+  専用AppのCheckも、policyで`commit_attestation`を設定しない限り同じ理由を加える。設定するのは、Checkがcommit自体を試験し、
+  結果が起動元のPRやbaseに依存しない場合だけとする。gateはこの申告を検証しない。`pass`になり得るのはこのCheckだけ。
+  Actionsでは、workflowが`pull_request`を既定branchだけに明示的に限定していない
   （`branches: [main]`、任意の`types`、path filterなし）、runがPRより古い、別PRに関連付いている、PRのbaseが変わった場合は、
   その理由も示す。これらは証拠を退けるためだけに使う。`.github`外の再利用workflowは検証しない。
 - draftでなく、同じheadを別PRと共有せず、書込み直前の再照合でも変化がない。
@@ -133,25 +135,30 @@ PRのhead）。以下の修正はいずれもliveで未受入で、hubとgateは
 1. PRのレビューとmerge。`hub-offline`がUbuntu上で成功することを確認する。
    `main`宛てPRの作成とpushは既存の自動レビュー（**有料**）を起動する。
 2. **observe（無料）**：Actions variable `CENTRAL_REVIEW_OBSERVE=true`を設定し、手動dispatch。
+   先にAppのinstallation IDをActions secret `APP_INSTALLATION_MASK`へ登録する。認証情報ではないが、token actionがログへ
+   出し得るため、登録済みsecretを伏せるrunnerの機能を使う。未登録またはdebugログ有効なら、3つのjobはtokenを要求する前に
+   停止する。誤った値は検出できないため、installationの設定ページから写す。
    `status: COMPLETE`と件数を確認する。これでApp権限とinstallation範囲も確かめられる。
 3. **単発レビュー（有料、最大9 HTTP試行）**：`config/central-one-shot-trust.json`へ公開鍵を登録し、
    [単発手順](central-one-shot.ja.md)の署名envelopeで小さいPR 1件を受け入れる。
    OIDC・JWKS・台帳の実受入はここで初めて成立する。
 4. **gate（無料）**：AppへActionsの読取り権限を付け、`config/review-policy.json`に1 repoを登録し、`gate_mode: shadow`と
-   `CENTRAL_REVIEW_GATE=true`を設定する。失敗・skip・別App・API作成のActions同名CheckがGitHub上で通らないことを確認する。
-   設定した専用App自身が作ったCheckは、そのAppの証明として受け入れる。
+   `CENTRAL_REVIEW_GATE=true`を設定する。失敗・skip・別App・API作成のActions同名Checkをshadow evaluatorが通さないことを、実Checkで確認する。
+   GitHub自身の必須Checkはskipを受け入れるため、その動作の確認にはならない。設定した専用AppのCheckは、
+   `commit_attestation`がある場合だけ受け入れる。
 5. **必須化しない**：このCheckは`success`を出さないため、必須にすると全てのmergeが止まる。
    merge時の強制は未実装。
 6. **定期レビュー（有料、1日最大6予約）**：config両フラグをtrueにし、その時点のUTC時刻を
    `CENTRAL_REVIEW_SINCE`へ、最後に`CENTRAL_REVIEW_ENABLED=true`を設定する。
 
 policyの1件の形（値は例。`app_id`は対象repoのCI Checkから確認する。`workflow_path`はGitHub Actions（15368）では必須、
-ほかのAppでは`null`）：
+ほかのAppでは`null`。`commit_attestation`はGitHub Actionsでは`false`に限る）：
 
 ```json
 {"full_name": "moruku36/example", "repository_id": 1,
  "minimum_reviewer_providers": 2, "minimum_independent_reviewers": 1,
- "required_checks": [{"name": "check", "app_id": 15368, "workflow_path": ".github/workflows/ci.yml"}],
+ "required_checks": [{"name": "check", "app_id": 15368, "workflow_path": ".github/workflows/ci.yml",
+                      "commit_attestation": false}],
  "accepted_controller_revisions": []}
 ```
 

@@ -39,12 +39,13 @@ LIMITS = support.load_config()["limits"]
 def rule(**changes):
     return {"full_name": REPO, "repository_id": 200, "minimum_reviewer_providers": 2,
             "minimum_independent_reviewers": 1,
-            "required_checks": [{"name": "unit tests", "app_id": OTHER_CI, "workflow_path": None}],
+            "required_checks": [{"name": "unit tests", "app_id": OTHER_CI, "workflow_path": None,
+                                 "commit_attestation": True}],
             "accepted_controller_revisions": [], **changes}
 
 
 def actions_policy():
-    return policy(required_checks=[{"name": "unit tests", "app_id": CI_APP, "workflow_path": PATH}])
+    return policy(required_checks=[{"name": "unit tests", "app_id": CI_APP, "workflow_path": PATH, "commit_attestation": False}])
 
 
 def policy(**changes):
@@ -239,8 +240,8 @@ class DecisionCases(unittest.TestCase):
                        "pull_request_retargeted_or_unknown")
         # One Actions requirement among dedicated ones is enough to need a human.
         mixed = policy(required_checks=[
-            {"name": "unit tests", "app_id": OTHER_CI, "workflow_path": None},
-            {"name": "lint", "app_id": CI_APP, "workflow_path": PATH}])
+            {"name": "unit tests", "app_id": OTHER_CI, "workflow_path": None, "commit_attestation": True},
+            {"name": "lint", "app_id": CI_APP, "workflow_path": PATH, "commit_attestation": False}])
         self.check(evaluate(mixed), "pending", BINDING)
 
     def test_dedicated_app_is_its_own_attester(self):
@@ -248,8 +249,18 @@ class DecisionCases(unittest.TestCase):
         del row["trusted_run"]
         self.check(evaluate(ci=[row], definitions_unchanged=False, base_pinned=set(),
                             retargeted=True), "pass")
+        # Undeclared, its success may belong to another PR or base on the same commit.
+        for value in (False, None, 1):
+            unbound = policy()
+            unbound["repositories"][0]["required_checks"][0]["commit_attestation"] = value
+            self.check(evaluate(unbound), "manual_required", BINDING)
+        # One undeclared requirement among declared ones is enough to need a human.
+        both = policy(required_checks=[
+            {"name": "unit tests", "app_id": OTHER_CI, "workflow_path": None, "commit_attestation": True},
+            {"name": "lint", "app_id": OTHER_CI, "workflow_path": None, "commit_attestation": False}])
+        self.check(evaluate(both), "pending", BINDING)
         # The App that publishes the reviews is not a separate CI.
-        own = policy(required_checks=[{"name": "unit tests", "app_id": APP, "workflow_path": None}])
+        own = policy(required_checks=[{"name": "unit tests", "app_id": APP, "workflow_path": None, "commit_attestation": True}])
         self.check(evaluate(own, ci=[ci_row(app=APP)]), "manual_required", "ci_is_this_app")
 
     def test_receipt_check_must_agree_with_its_own_body(self):
@@ -325,7 +336,7 @@ class DecisionCases(unittest.TestCase):
         self.check(evaluate(merge_base="c" * 40), "stale", "merge_base_changed",
                    "head_not_up_to_date_with_base")
         other = policy(required_checks=[
-            {"name": name, "app_id": OTHER_CI, "workflow_path": None} for name in ("unit tests", "lint")])
+            {"name": name, "app_id": OTHER_CI, "workflow_path": None, "commit_attestation": True} for name in ("unit tests", "lint")])
         self.check(evaluate(other, receipts=[receipt_row(receipt())]), "stale", "policy_changed")
         old = receipt(controller_sha="8" * 40)
         self.check(evaluate(receipts=[receipt_row(old)]), "stale", "controller_changed")
@@ -351,13 +362,18 @@ class ContractCases(unittest.TestCase):
                        {"minimum_reviewer_providers": 0}, {"minimum_independent_reviewers": 3},
                        {"builder_provider": "anthropic"},
                        *({"required_checks": value} for value in (
-                           *([{"name": name, "app_id": 1, "workflow_path": None}] for name in (
+                           *([{"name": name, "app_id": 1, "workflow_path": None, "commit_attestation": True}] for name in (
                                contracts.GATE, support.RECEIPT, support.LEDGER, "dual-review-run")),
-                           [{"name": "a", "app_id": 1, "workflow_path": None}] * 2,
+                           [{"name": "a", "app_id": 1, "workflow_path": None, "commit_attestation": True}] * 2,
                            [{"name": "a", "app_id": 1}],
-                           [{"name": "a", "app_id": 1, "workflow_path": PATH}],
-                           [{"name": "a", "app_id": CI_APP, "workflow_path": None}],
-                           *([{"name": "a", "app_id": CI_APP, "workflow_path": path}] for path in (
+                           [{"name": "a", "app_id": 1, "workflow_path": None}],
+                           *([{"name": "a", "app_id": 1, "workflow_path": None,
+                               "commit_attestation": value}] for value in (None, 1, 0, "true")),
+                           [{"name": "a", "app_id": CI_APP, "workflow_path": PATH,
+                             "commit_attestation": True}],
+                           [{"name": "a", "app_id": 1, "workflow_path": PATH, "commit_attestation": True}],
+                           [{"name": "a", "app_id": CI_APP, "workflow_path": None, "commit_attestation": False}],
+                           *([{"name": "a", "app_id": CI_APP, "workflow_path": path, "commit_attestation": False}] for path in (
                                "tests.yml", "/" + PATH, PATH + "/x", ".github/workflows/../x.yml",
                                ".github/workflows/a.txt", PATH + "\n", ".github/workflows/.yml", 5)))),
                        {"accepted_controller_revisions": ["main"]}, {"extra": 1}):

@@ -85,13 +85,17 @@ def validate_policy(policy):
         require(type(checks) is list and len(checks) <= 20)
         seen = set()
         for check in checks:
-            require(type(check) is dict and set(check) == {"name", "app_id", "workflow_path"})
+            require(type(check) is dict and set(check) == {
+                "name", "app_id", "workflow_path", "commit_attestation"})
             name = check["name"]
             require(type(name) is str and 0 < len(name) <= 200 and name.isprintable()
                     and name not in OWN_CHECKS and name not in seen)
             seen.add(name)
             positive(check["app_id"])
-            # Actions Checks need the exact workflow; a dedicated App is its own attester.
+            # Actions Checks need the exact workflow; any other App has none to name. Only a
+            # dedicated App can be declared to test the commit itself, whatever the PR or base.
+            require(type(check["commit_attestation"]) is bool
+                    and not (check["commit_attestation"] and check["app_id"] == ACTIONS_APP))
             path = check["workflow_path"]
             require(type(path) is str and WORKFLOW.fullmatch(path) if check["app_id"] == ACTIONS_APP
                     else path is None)
