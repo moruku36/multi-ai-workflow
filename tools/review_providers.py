@@ -13,8 +13,9 @@ REVIEWERS = {
 }
 # A receipt records reviewers only. Builders are declared per PR, at the gate.
 INDEPENDENCE = "NOT_VERIFIED_BUILDER_NOT_CHECKED"
-# 'human' and 'automation' share no provider with any reviewer.
-BUILDERS = frozenset(("anthropic", "google", "openai", "xiaomi", "human", "automation"))
+# 'human' shares no provider with any reviewer. 'automation' is deliberately absent: it
+# does not say which provider wrote the change, so it stays undeclared.
+BUILDERS = frozenset(("anthropic", "google", "openai", "xiaomi", "human"))
 BUILDER_LABEL = "builder:"
 
 

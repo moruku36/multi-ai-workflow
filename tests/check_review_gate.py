@@ -18,14 +18,15 @@ import review_merge_gate as gate
 NOW = support.utc("2030-01-02T12:00:00Z")
 BASE, HEAD, CONTROLLER = "a" * 40, "b" * 40, "9" * 40
 REPO = contracts.OWNER + "/sample-project"
-APP, CI_APP = 77, 15368
+APP, CI_APP, OTHER_CI = 77, contracts.ACTIONS_APP, 901
+PATH = ".github/workflows/tests.yml"
 LIMITS = support.load_config()["limits"]
 
 
 def rule(**changes):
     return {"full_name": REPO, "repository_id": 200, "minimum_reviewer_providers": 2,
             "minimum_independent_reviewers": 1,
-            "required_checks": [{"name": "unit tests", "app_id": CI_APP}],
+            "required_checks": [{"name": "unit tests", "app_id": CI_APP, "workflow_path": PATH}],
             "accepted_controller_revisions": [], **changes}
 
 
@@ -47,6 +48,21 @@ def receipt(rules=None, base=BASE, head=HEAD, merge_base=BASE, **changes):
                         "cloudflare": {**lane, "reviewer_provider": "openai",
                                        "reviewer_model": "gpt-6.1-terra",
                                        "skill_revision": "2" * 40}}, **changes}
+    if "identity" not in changes:
+        bind(report)
+    return report
+
+
+def bind(report, **changes):
+    """What the producer records: the identity of exactly what it reviewed."""
+    engines = contracts.lane_engines(report["lanes"])
+    report["identity"] = report["identity_digest"] = None
+    if engines is not None and report["policy_digest"]:
+        report["identity"], report["identity_digest"] = contracts.job_identity(**{**dict(
+            installation_id=100, repository_id=200, pr_number=7, head_sha=report["head_sha"],
+            base_sha=report["base_tip_sha"], merge_base_sha=report["base_sha"],
+            policy_digest=report["policy_digest"], controller_sha=report["controller_sha"],
+            engines=engines, source_manifest_digest=report["source_manifest_digest"]), **changes})
     return report
 
 
@@ -59,7 +75,8 @@ def receipt_row(report, app=APP, identity=None, **changes):
 
 def ci_row(identity=10, app=CI_APP, **changes):
     return {"id": identity, "name": "unit tests", "app": {"id": app}, "head_sha": HEAD,
-            "status": "completed", "conclusion": "success", **changes}
+            "status": "completed", "conclusion": "success", "trusted_run": True,
+            "check_suite": {"id": 60}, **changes}
 
 
 def labels(*names):
@@ -80,7 +97,8 @@ def evaluate(rules=None, receipts=None, ci=None, pr=None, merge_base=BASE, base=
         rules_digest=contracts.policy_digest(rules, REPO),
         rows_by_name={"unit tests": [ci_row()] if ci is None else ci},
         receipts=[receipt_row(receipt(rules))] if receipts is None else receipts,
-        app_id=APP, installation_id=100, controller_sha=CONTROLLER, now=NOW, **changes)
+        app_id=APP, installation_id=100, controller_sha=CONTROLLER, now=NOW,
+        **{"definitions_unchanged": True, **changes})
 
 
 class DecisionCases(unittest.TestCase):
@@ -101,7 +119,7 @@ class DecisionCases(unittest.TestCase):
         def built_by(*names, **changes):
             return evaluate(policy(**changes), pr=pull(labels=labels(*names)))
 
-        for builder in ("anthropic", "google", "human", "automation", "openai", "xiaomi"):
+        for builder in ("anthropic", "google", "human", "openai", "xiaomi"):
             self.check(built_by("builder:" + builder), "pass")
         self.assertEqual(built_by("builder:openai")["declared_builders"], ["openai"])
         # Both reviewers built it: nobody independent is left.
@@ -116,6 +134,8 @@ class DecisionCases(unittest.TestCase):
     def test_undeclared_or_invalid_builder_is_never_independent(self):
         for value in ([], labels("bug"), labels("builder:"), labels("builder:unknown"),
                       labels("builder:anthropic", "builder:unknown"), labels("Builder:openai"),
+                      # 'automation' does not say which provider wrote the change.
+                      labels("builder:automation"), labels("builder:openai", "builder:automation"),
                       None, [{"name": None}], ["builder:anthropic"]):
             self.check(evaluate(pr=pull(labels=value)), "manual_required",
                        "builder_provider_undeclared")
@@ -128,10 +148,12 @@ class DecisionCases(unittest.TestCase):
                              ("alibaba", {"reviewer_model": "mimo-v2.6-pro-2026-11-01"})):
             report = receipt()
             report["lanes"][lane].update(change)
+            bind(report)
             self.check(evaluate(receipts=[receipt_row(report)]), "stale",
                        "reviewer_contract_changed")
         dated = receipt()
         dated["lanes"]["cloudflare"]["reviewer_model"] = "gpt-6.1-terra-2026-10-01"
+        bind(dated)
         self.check(evaluate(receipts=[receipt_row(dated)]), "pass")
 
     def test_ci_failure_skip_missing_and_impersonation_never_pass(self):
@@ -148,6 +170,52 @@ class DecisionCases(unittest.TestCase):
         self.check(evaluate(ci=[ci_row(), ci_row(11, conclusion="failure")]), "manual_required")
         self.check(evaluate(policy(required_checks=[])), "manual_required",
                    "required_ci_not_configured")
+
+    def test_ci_name_and_app_do_not_prove_which_workflow_ran(self):
+        for value in (False, None, "true", 1):
+            self.check(evaluate(ci=[ci_row(trusted_run=value)]), "manual_required",
+                       "ci_provenance_unverified")
+        row = ci_row()
+        del row["trusted_run"]
+        self.check(evaluate(ci=[row]), "manual_required", "ci_provenance_unverified")
+        # One genuine job never vouches for another Check of the same name.
+        self.check(evaluate(ci=[ci_row(), ci_row(11, trusted_run=False)]), "manual_required",
+                   "ci_provenance_unverified")
+        for value in (False, None, 1):
+            self.check(evaluate(definitions_unchanged=value), "manual_required",
+                       "ci_definition_changed")
+        dedicated = policy(required_checks=[{"name": "unit tests", "app_id": OTHER_CI,
+                                             "workflow_path": None}])
+        row = ci_row(app=OTHER_CI)
+        del row["trusted_run"]
+        self.check(evaluate(dedicated, ci=[row], definitions_unchanged=False), "pass")
+
+    def test_receipt_check_must_agree_with_its_own_body(self):
+        for conclusion in ("failure", "action_required", "neutral", "cancelled", None):
+            self.check(evaluate(receipts=[receipt_row(receipt(), conclusion=conclusion)]), "error",
+                       "receipt_conclusion_mismatch")
+        report = receipt()
+        report["lanes"]["alibaba"]["finding_count"] = 1
+        for conclusion in ("success", "failure", "neutral"):
+            self.check(evaluate(receipts=[receipt_row(report, conclusion=conclusion)]), "error",
+                       "receipt_conclusion_mismatch")
+
+    def test_receipt_proves_only_the_identity_its_producer_recorded(self):
+        for change in ({"pr_number": 8}, {"installation_id": 101}, {"repository_id": 201}):
+            self.check(evaluate(receipts=[receipt_row(bind(receipt(), **change))]), "stale",
+                       "identity_mismatch")
+        # An older receipt for the same base and head never transfers to a later PR.
+        self.check(evaluate(pr=pull(8)), "stale", "identity_mismatch")
+        for change in ({"identity": None}, {"identity_digest": None}, {"identity": "x"},
+                       {"identity": None, "identity_digest": None}):
+            report = receipt()
+            report.update(change)
+            self.check(evaluate(receipts=[receipt_row(report)]), "error", "identity_not_recorded")
+        for change in ({"identity_digest": "sha256:" + "0" * 64},
+                       {"identity": {**receipt()["identity"], "extra": 1}}):
+            report = receipt()
+            report.update(change)
+            self.check(evaluate(receipts=[receipt_row(report)]), "stale", "identity_mismatch")
 
     def test_receipt_source_and_outcome_failures(self):
         self.check(evaluate(receipts=[]), "pending", "review_not_recorded")
@@ -172,10 +240,12 @@ class DecisionCases(unittest.TestCase):
     def test_findings_gaps_and_broken_lanes(self):
         report = receipt()
         report["lanes"]["alibaba"]["finding_count"] = 1
-        self.check(evaluate(receipts=[receipt_row(report)]), "findings", "findings_unresolved")
+        self.check(evaluate(receipts=[receipt_row(report, conclusion="action_required")]),
+                   "findings", "findings_unresolved")
         report = receipt()
         report["lanes"]["cloudflare"]["gap_count"] = 1
-        self.check(evaluate(receipts=[receipt_row(report)]), "manual_required")
+        self.check(evaluate(receipts=[receipt_row(report, conclusion="action_required")]),
+                   "manual_required")
         for lane, change in (("alibaba", {"finding_count": True}),
                              ("alibaba", {"diff_sha256": "0" * 64}),
                              ("cloudflare", {"status": "FAILED_OR_UNKNOWN"})):
@@ -193,8 +263,8 @@ class DecisionCases(unittest.TestCase):
         self.check(evaluate(pr=pull(base="c" * 40)), "stale", "base_moved")
         self.check(evaluate(merge_base="c" * 40), "stale", "merge_base_changed",
                    "head_not_up_to_date_with_base")
-        other = policy(required_checks=[{"name": "unit tests", "app_id": CI_APP},
-                                        {"name": "lint", "app_id": CI_APP}])
+        other = policy(required_checks=[
+            {"name": name, "app_id": CI_APP, "workflow_path": PATH} for name in ("unit tests", "lint")])
         self.check(evaluate(other, receipts=[receipt_row(receipt())]), "stale", "policy_changed")
         old = receipt(controller_sha="8" * 40)
         self.check(evaluate(receipts=[receipt_row(old)]), "stale", "controller_changed")
@@ -208,10 +278,10 @@ class DecisionCases(unittest.TestCase):
 
     def test_states_never_map_to_neutral_or_skipped(self):
         self.assertEqual(set(contracts.CHECK_STATES), {*gate.PRECEDENCE, "pass"})
-        self.assertEqual([s for s, v in contracts.CHECK_STATES.items() if v[1] == "success"],
-                         ["pass"])
+        # Nothing this gate publishes can satisfy a required Check, so no earlier decision
+        # can outlive its evidence as a success.
         for _status, conclusion in contracts.CHECK_STATES.values():
-            self.assertNotIn(conclusion, ("neutral", "skipped"))
+            self.assertNotIn(conclusion, ("success", "neutral", "skipped"))
 
 
 class ContractCases(unittest.TestCase):
@@ -219,8 +289,15 @@ class ContractCases(unittest.TestCase):
         for change in ({"full_name": "someone/else"}, {"repository_id": True},
                        {"minimum_reviewer_providers": 0}, {"minimum_independent_reviewers": 3},
                        {"builder_provider": "anthropic"},
-                       {"required_checks": [{"name": contracts.GATE, "app_id": 1}]},
-                       {"required_checks": [{"name": "a", "app_id": 1}] * 2},
+                       *({"required_checks": value} for value in (
+                           [{"name": contracts.GATE, "app_id": 1, "workflow_path": None}],
+                           [{"name": "a", "app_id": 1, "workflow_path": None}] * 2,
+                           [{"name": "a", "app_id": 1}],
+                           [{"name": "a", "app_id": 1, "workflow_path": PATH}],
+                           [{"name": "a", "app_id": CI_APP, "workflow_path": None}],
+                           *([{"name": "a", "app_id": CI_APP, "workflow_path": path}] for path in (
+                               "tests.yml", "/" + PATH, PATH + "/x", ".github/workflows/../x.yml",
+                               ".github/workflows/a.txt", PATH + "\n", ".github/workflows/.yml", 5)))),
                        {"accepted_controller_revisions": ["main"]}, {"extra": 1}):
             with self.assertRaises(contracts.ContractError):
                 policy(**change)
@@ -252,8 +329,17 @@ class ContractCases(unittest.TestCase):
 class FakeGitHub:
     def __init__(self):
         self.pulls, self.tip, self.merge_base = [pull()], BASE, BASE
-        self.rows = {support.RECEIPT: [receipt_row(receipt())], "unit tests": [ci_row()],
+        row = ci_row()
+        del row["trusted_run"]
+        self.rows = {support.RECEIPT: [receipt_row(receipt())], "unit tests": [row],
                      contracts.GATE: []}
+        self.trees = {BASE: "5" * 40, HEAD: "5" * 40}
+        self.runs = {60: [{"id": 70, "path": PATH, "event": "pull_request", "head_sha": HEAD,
+                           "status": "completed", "repository": {"id": 200},
+                           "head_repository": {"id": 200}}]}
+        self.jobs = {70: [{"id": 10, "name": "unit tests", "head_sha": HEAD,
+                           "status": "completed", "conclusion": "success"}]}
+        self.partial = None
         self.writes, self.fail = [], None
 
     def __call__(self, method, path, payload=None):
@@ -270,6 +356,21 @@ class FakeGitHub:
         assert method == "GET", (method, path)
         if suffix.startswith("/check-runs/"):
             return deepcopy(next(w for w in self.writes if str(w["id"]) == suffix[12:])), False
+        query = parse_qs(parsed.query)
+        if suffix.startswith("/git/trees/"):
+            tree = self.trees.get(suffix[11:])
+            entries = [{"path": "src", "type": "tree", "sha": "6" * 40}]
+            if tree:
+                entries.append({"path": ".github", "type": "tree", "sha": tree})
+            return {"tree": entries, "truncated": self.partial == "tree"}, False
+        for pattern, rows, key in (
+                (r"/actions/runs", lambda _m: self.runs.get(int(query["check_suite_id"][0]), []),
+                 "workflow_runs"),
+                (r"/actions/runs/([0-9]+)/jobs", lambda m: self.jobs.get(int(m[1]), []), "jobs")):
+            found = re.fullmatch(pattern, suffix)
+            if found:
+                page = deepcopy(rows(found))
+                return {"total_count": len(page) + (self.partial == key), key: page}, False
         if suffix == "/branches/main":
             return {"commit": {"sha": self.tip}}, False
         if suffix.startswith("/compare/"):
@@ -296,19 +397,102 @@ class PublicationCases(unittest.TestCase):
         return row["status"], row["conclusion"], json.loads(
             row["output"]["summary"].split("```json\n")[1].rsplit("\n```")[0])
 
-    def test_publishes_once_and_supersedes_a_success_when_the_base_moves(self):
+    def test_publishes_once_and_supersedes_a_pass_when_the_base_moves(self):
         api = FakeGitHub()
         self.assertEqual(self.run_gate(api)[0], {"pass": 1})
-        self.assertEqual(self.last(api)[:2], ("completed", "success"))
+        self.assertEqual(self.last(api)[:2], ("completed", "action_required"))
+        self.assertIn("(shadow)", api.writes[-1]["output"]["title"])
         self.run_gate(api)
         self.assertEqual(len(api.writes), 1)  # Unchanged decision: no new Check.
         api.tip = "c" * 40
         self.assertEqual(self.run_gate(api)[0], {"stale": 1})
         self.assertEqual(self.last(api)[:2], ("completed", "failure"))
         self.assertEqual(len(api.writes), 2)
-        self.assertEqual(api.writes[0]["conclusion"], "success")  # Append-only history.
+        self.assertEqual(api.writes[0]["conclusion"], "action_required")  # Append-only history.
 
-    def test_unreadable_evidence_replaces_an_earlier_success(self):
+    def test_lost_evidence_never_leaves_a_success_behind(self):
+        # Each failure stops the gate before it can write a replacement.
+        for fail in ("/pulls/7", contracts.GATE.replace("/", "%2F")):
+            api = FakeGitHub()
+            self.run_gate(api)
+            api.fail = fail
+            try:
+                self.run_gate(api)
+            except Exception:
+                pass
+            self.assertNotIn("success", [row["conclusion"] for row in api.writes])
+        # Labels change without changing the head, so branch protection cannot notice.
+        api = FakeGitHub()
+        self.run_gate(api)
+        api.pulls[0]["labels"] = []
+        self.assertNotIn("success", [row["conclusion"] for row in api.rows[contracts.GATE]])
+
+    def test_every_published_decision_is_unable_to_satisfy_a_requirement(self):
+        for state in contracts.CHECK_STATES:
+            api = FakeGitHub()
+            gate.publish(api, REPO, {"state": state, "head_sha": HEAD}, app_id=APP, maximum=100,
+                         now=NOW)
+            self.assertNotIn(api.writes[-1]["conclusion"], ("success", "neutral", "skipped"))
+
+    def test_required_check_is_traced_to_the_exact_workflow_job(self):
+        def outcome(change):
+            api = FakeGitHub()
+            change(api)
+            counts, results = self.run_gate(api)
+            return next(iter(counts)), results[0]["reasons"]
+
+        self.assertEqual(outcome(lambda api: None), ("pass", []))
+        run = {"path": ".github/workflows/other.yml"}, {"event": "push"}, {"event": "workflow_run"}, \
+            {"event": "pull_request_target"}, {"head_sha": "c" * 40}, {"status": "in_progress"}, \
+            {"repository": {"id": 201}}, {"head_repository": {"id": 201}}, \
+            {"head_repository": None}, {"path": None}
+        job = {"id": 11}, {"name": "other"}, {"head_sha": "c" * 40}, {"conclusion": "failure"}, \
+            {"status": "in_progress"}
+        changes = [lambda api, c=c: api.runs[60][0].update(c) for c in run]
+        changes += [lambda api, c=c: api.jobs[70][0].update(c) for c in job]
+        # A Check created through the API lands in a genuine suite but is no job of its run.
+        changes += [lambda api: api.rows["unit tests"][0].update(id=999),
+                    lambda api: api.rows["unit tests"].append(
+                        {**api.rows["unit tests"][0], "id": 999}),
+                    lambda api: api.rows["unit tests"][0].update(check_suite=None),
+                    lambda api: api.rows["unit tests"][0].update(check_suite={"id": 61}),
+                    lambda api: api.runs[60].append({**api.runs[60][0], "id": 71}),
+                    lambda api: api.jobs[70].clear()]
+        for change in changes:
+            state, reasons = outcome(change)
+            self.assertEqual(state, "manual_required")
+            self.assertIn("ci_provenance_unverified", reasons)
+
+    def test_partial_listings_prove_nothing(self):
+        for partial in ("workflow_runs", "jobs", "tree"):
+            api = FakeGitHub()
+            api.partial = partial
+            counts, results = self.run_gate(api)
+            self.assertEqual(counts, {"error": 1})
+            self.assertEqual(results[0]["reasons"], ["evaluation_failed"])
+
+    def test_any_change_under_dot_github_needs_a_human(self):
+        for base, head in (("5" * 40, "7" * 40), (None, "5" * 40), ("5" * 40, None)):
+            api = FakeGitHub()
+            api.trees = {BASE: base, HEAD: head}
+            counts, results = self.run_gate(api)
+            self.assertEqual(counts, {"manual_required": 1})
+            self.assertIn("ci_definition_changed", results[0]["reasons"])
+
+    def test_dedicated_app_needs_no_actions_lookup(self):
+        api = FakeGitHub()
+        rules = policy(required_checks=[{"name": "unit tests", "app_id": OTHER_CI,
+                                         "workflow_path": None}])
+        api.rows["unit tests"] = [{**api.rows["unit tests"][0], "app": {"id": OTHER_CI}}]
+        api.rows[support.RECEIPT] = [receipt_row(receipt(rules))]
+        api.fail = "/actions/"
+        counts, _results = gate.run_repository(
+            api, rules["repositories"][0], rules, limits=LIMITS, pulls=deepcopy(api.pulls),
+            default_branch="main", app_id=APP, installation_id=100, controller_sha=CONTROLLER,
+            now=NOW)
+        self.assertEqual(counts, {"pass": 1})
+
+    def test_unreadable_evidence_replaces_an_earlier_decision(self):
         api = FakeGitHub()
         self.run_gate(api)
         api.fail = "/compare/"

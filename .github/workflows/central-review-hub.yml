@@ -61,6 +61,7 @@ jobs:
       - name: Run central source review coordinator
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          INSTALLATION_ID: ${{ steps.app-token.outputs.installation-id }}
           MIMO_API_KEY: ${{ secrets.MIMO_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OCR_BINARY: ${{ runner.temp }}/opencodereview

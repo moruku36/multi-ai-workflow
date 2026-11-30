@@ -64,6 +64,8 @@ jobs:
           permission-contents: read
           permission-pull-requests: read
           permission-checks: write
+          # Read only: proves which workflow run and job produced a required Check.
+          permission-actions: read
       - name: Publish shadow aggregate gates
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}

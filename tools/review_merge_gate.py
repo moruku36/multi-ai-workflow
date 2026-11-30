@@ -8,14 +8,14 @@ Design: docs/global-review-design.ja.md section 5.
 from __future__ import annotations
 
 from datetime import timedelta
-import re
 
 from _central_review_hub_engine import checks, create_check
 from _central_review_hub_support import (
     LANES, RECEIPT, object_api, positive, quote, require, sha, stamp, strict_json, utc,
 )
 from review_contracts import (
-    CHECK_STATES, DIGEST, GATE, SHA, canonical, digest, job_identity, policy_digest,
+    ACTIONS_APP, CHECK_STATES, DIGEST, GATE, SHA, canonical, digest, job_identity, lane_engines,
+    policy_digest,
 )
 from review_providers import REVIEWERS, declared_builders, model_matches
 
@@ -36,20 +36,6 @@ def parse_receipt(row):
         require(type(report) is dict and report.get("merge_authorized") is False
                 and type(report.get("lanes")) is dict)
         return report
-    except Exception:
-        return None
-
-
-def lane_engines(report):
-    """Pinned engine identities recorded by two completed lanes, or None."""
-    bug, security = (report["lanes"].get(lane) for lane in LANES)
-    try:
-        require(re.fullmatch(r"[0-9a-f]{64}", bug["binary_sha256"]))
-        model = bug["reviewer_model"], security["reviewer_model"]
-        require(all(type(m) is str and re.fullmatch(r"[a-z0-9._-]{1,64}", m) for m in model))
-        return {"bug": "opencodereview:" + bug["binary_sha256"] + ":" + model[0],
-                "security": "cloudflare-guidance:" + sha(security["skill_revision"])
-                            + ":" + model[1]}
     except Exception:
         return None
 
@@ -102,6 +88,9 @@ def review_facts(rows, *, app_id, base, head, now):
             states.add(("findings", "findings_unresolved"))
         if counts[1]:
             states.add(("manual_required", "validation_gaps_unresolved"))
+    # The producer's own verdict must agree with its body; a failed Check proves nothing.
+    if row.get("conclusion") != ("action_required" if states else "success"):
+        return {("error", "receipt_conclusion_mismatch")}, None
     return states, report
 
 
@@ -127,11 +116,14 @@ def independence_facts(report, rule, builders):
     return states
 
 
-def ci_facts(rule, rows_by_name, *, base, merge_base, head):
-    """Every required CI row must be the expected App's explicit success.
+def ci_facts(rule, rows_by_name, *, base, merge_base, head, definitions_unchanged):
+    """Every required CI row must be the expected workflow's explicit success.
 
     A head-SHA CI result proves the integrated tree only when the head already
-    contains the current base tip, so a PR that is behind stays blocked here.
+    contains the current base tip, so a PR that is behind stays blocked here. App and
+    Check name do not say which workflow ran, so each Actions row must also be a job
+    of the required workflow, and the PR may not change anything under .github. What
+    that workflow runs outside .github is still the PR's own code.
     """
     evidence, states = [], set()
     if not rule["required_checks"]:
@@ -146,6 +138,11 @@ def ci_facts(rule, rows_by_name, *, base, merge_base, head):
                and r.get("head_sha") == head]
         if not own:
             states.add(("pending", "required_ci_missing"))
+        if required["app_id"] == ACTIONS_APP:
+            if any(row.get("trusted_run") is not True for row in own):
+                states.add(("manual_required", "ci_provenance_unverified"))
+            if definitions_unchanged is not True:
+                states.add(("manual_required", "ci_definition_changed"))
         for row in own:
             if row.get("status") != "completed":
                 states.add(("pending", "required_ci_running"))
@@ -166,11 +163,13 @@ def decide(states):
 
 
 def evaluate(*, pr, base, merge_base, rule, rules_digest, rows_by_name, receipts, app_id,
-             installation_id, controller_sha, now, shared_head=False):
+             installation_id, controller_sha, now, shared_head=False,
+             definitions_unchanged=False):
     """Pure aggregate receipt for one current PR snapshot."""
     head = sha(pr["head"]["sha"])
     states, report = review_facts(receipts, app_id=app_id, base=base, head=head, now=now)
-    ci_states, ci = ci_facts(rule, rows_by_name, base=base, merge_base=merge_base, head=head)
+    ci_states, ci = ci_facts(rule, rows_by_name, base=base, merge_base=merge_base, head=head,
+                             definitions_unchanged=definitions_unchanged)
     states = states | ci_states
     if shared_head:
         states.add(("manual_required", "head_shared_by_multiple_pull_requests"))
@@ -183,7 +182,7 @@ def evaluate(*, pr, base, merge_base, rule, rules_digest, rows_by_name, receipts
     identity_digest, builders = None, declared_builders(pr)
     if report is not None:
         states |= independence_facts(report, rule, builders)
-        engines = lane_engines(report)
+        engines = lane_engines(report["lanes"])
         accepted = [controller_sha, *rule["accepted_controller_revisions"]]
         if report.get("base_sha") != merge_base:
             states.add(("stale", "merge_base_changed"))
@@ -196,12 +195,18 @@ def evaluate(*, pr, base, merge_base, rule, rules_digest, rows_by_name, receipts
                 or not SHA.fullmatch(str(report.get("controller_sha")))):
             states.add(("error", "identity_incomplete"))
         else:
-            _identity, identity_digest = job_identity(
+            expected, identity_digest = job_identity(
                 installation_id=installation_id, repository_id=rule["repository_id"],
                 pr_number=pr["number"], head_sha=head, base_sha=base,
                 merge_base_sha=merge_base, policy_digest=rules_digest,
                 controller_sha=report["controller_sha"], engines=engines,
                 source_manifest_digest=manifest)
+            # Compare with what the producer recorded. Recomputing alone would attribute
+            # any receipt for this base and head to whichever PR is being evaluated.
+            if type(report.get("identity")) is not dict or report.get("identity_digest") is None:
+                states.add(("error", "identity_not_recorded"))
+            elif (report["identity"] != expected or report["identity_digest"] != identity_digest):
+                states.add(("stale", "identity_mismatch"))
     state = decide(states)
     return {"schema_version": 1, "state": state, "reasons": sorted({r for _s, r in states}),
             "pr_number": pr["number"], "head_sha": head, "base_sha": base,
@@ -213,9 +218,10 @@ def evaluate(*, pr, base, merge_base, rule, rules_digest, rows_by_name, receipts
 
 def gate_output(receipt):
     body = canonical(receipt).decode("ascii")
-    return {"title": "Merge gate: " + receipt["state"],
-            "summary": "Latest-identity aggregate. Success is not an approval; a human "
-                       "decides every merge.\n\n" + MARKER + body + FENCE_END}
+    return {"title": "Merge gate (shadow): " + receipt["state"],
+            "summary": "Latest-identity aggregate at one point in time. This Check never reports "
+                       "success and must not be a merge requirement; a human decides every "
+                       "merge.\n\n" + MARKER + body + FENCE_END}
 
 
 def merge_base_of(api, full_name, base, head):
@@ -231,7 +237,7 @@ def branch_tip(api, full_name, branch):
 
 
 def publish(api, full_name, receipt, *, app_id, maximum, now):
-    """Append only when the decision changed. Never edits or reuses a success."""
+    """Append only when the decision changed. Never edits an earlier Check."""
     head, output = receipt["head_sha"], gate_output(receipt)
     external = "gate-v1:" + digest(receipt).split(":", 1)[1]
     status, conclusion = CHECK_STATES[receipt["state"]]
@@ -249,6 +255,57 @@ def publish(api, full_name, receipt, *, app_id, maximum, now):
     return True
 
 
+def github_tree(api, full_name, commit):
+    """Object ID of the commit's .github directory, or None if it has none."""
+    data = object_api(api, "GET", f"/repos/{full_name}/git/trees/{commit}")
+    require(type(data.get("tree")) is list and data.get("truncated") is False)
+    found = [e for e in data["tree"] if type(e) is dict and e.get("path") == ".github"]
+    require(len(found) <= 1)
+    return (found[0].get("type"), sha(found[0].get("sha"))) if found else None
+
+
+def listing(api, path, key):
+    """One complete page, or an error: a partial listing proves nothing."""
+    data, more = api("GET", path)
+    require(type(data) is dict and type(data.get(key)) is list and not more
+            and data.get("total_count") == len(data[key]) <= 100)
+    return data[key]
+
+
+def trusted_run(api, full_name, row, required, head, repository_id):
+    """True only if this Check is a job of the required workflow's own run on this head.
+
+    A Check created through the API can carry any name and lands in an arbitrary suite
+    of the same App, so the suite is not enough: the Check must be one of the run's jobs.
+    """
+    suite = row.get("check_suite")
+    if type(suite) is not dict or type(suite.get("id")) is not int:
+        return False
+    runs = listing(api, f"/repos/{full_name}/actions/runs?check_suite_id={positive(suite['id'])}"
+                   "&per_page=100", "workflow_runs")
+    if len(runs) != 1:
+        return False
+    run = runs[0]
+    if (run.get("path") != required["workflow_path"] or run.get("event") != "pull_request"
+            or run.get("head_sha") != head or run.get("status") != "completed"
+            or (run.get("repository") or {}).get("id") != repository_id
+            or (run.get("head_repository") or {}).get("id") != repository_id):
+        return False
+    jobs = listing(api, f"/repos/{full_name}/actions/runs/{positive(run.get('id'))}/jobs"
+                   "?filter=latest&per_page=100", "jobs")
+    return any(job.get("id") == row.get("id") and job.get("name") == row.get("name")
+               and job.get("head_sha") == head and job.get("status") == row.get("status")
+               and job.get("conclusion") == row.get("conclusion") for job in jobs)
+
+
+def required_rows(api, full_name, required, head, repository_id):
+    rows = latest(api, full_name, head, required["name"])
+    if required["app_id"] != ACTIONS_APP:
+        return rows
+    return [{**row, "trusted_run": trusted_run(api, full_name, row, required, head, repository_id)}
+            if (row.get("app") or {}).get("id") == ACTIONS_APP else row for row in rows]
+
+
 def evaluate_current(api, pr, rule, rules_digest, *, limits, default_branch, app_id,
                      installation_id, controller_sha, shared_head, now):
     full_name, head = rule["full_name"], sha(pr["head"]["sha"])
@@ -258,7 +315,9 @@ def evaluate_current(api, pr, rule, rules_digest, *, limits, default_branch, app
         rules_digest=rules_digest, app_id=app_id, installation_id=installation_id,
         controller_sha=controller_sha, now=now, shared_head=shared_head,
         receipts=checks(api, full_name, head, RECEIPT, limits["target_receipts"]),
-        rows_by_name={c["name"]: latest(api, full_name, head, c["name"])
+        definitions_unchanged=(github_tree(api, full_name, tip)
+                               == github_tree(api, full_name, head)),
+        rows_by_name={c["name"]: required_rows(api, full_name, c, head, rule["repository_id"])
                       for c in rule["required_checks"]})
     # Final readback immediately before the only write.
     saved = object_api(api, "GET", f"/repos/{full_name}/pulls/{pr['number']}")
@@ -298,7 +357,7 @@ def run_repository(api, rule, policy, *, limits, pulls, default_branch, app_id,
                 app_id=app_id, installation_id=installation_id, now=now,
                 controller_sha=controller_sha, shared_head=heads.count(head) > 1)
         except Exception:
-            # Unreadable evidence must replace, not preserve, an earlier success.
+            # Unreadable evidence must replace an earlier decision while it can be written.
             receipt = {"schema_version": 1, "state": "error", "reasons": ["evaluation_failed"],
                        "pr_number": pr["number"], "head_sha": head, "mode": "shadow",
                        "merge_authorized": False}

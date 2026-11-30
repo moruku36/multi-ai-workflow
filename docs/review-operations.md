@@ -38,22 +38,29 @@ IDs of private repositories.
 
 ## 3. Aggregate gate decision
 
-The Check is `global-review/merge-gate`. It is `success` only when all of these hold:
+The Check is `global-review/merge-gate`. **It never reports `success`**, `neutral` or `skipped`, so it cannot
+satisfy a merge requirement. Its decision is `pass`, shown for a human as `action_required`, only when all of
+these hold:
 
-- The expected App's receipt matches the current base tip, head, merge base, policy and controller.
+- The expected App's receipt matches the current base tip, head, merge base, policy and controller, its Check
+  conclusion agrees with its body, and the identity its producer recorded (installation, repository, PR,
+  commits, policy, controller, engines, sources) equals the one being evaluated.
 - Both lanes completed, identity (engines, source manifest) is whole, findings and gaps are zero.
 - There are as many distinct reviewer providers as the policy requires (2), and at least
   `minimum_independent_reviewers` (decided: 1) of them differ from every declared builder.
 - Every required CI Check is an explicit `success` from the expected App, and the head contains
-  the current base.
+  the current base. A GitHub Actions Check must also be a job of the required workflow's own `pull_request`
+  run on this head, and the PR may not change anything under `.github`. What that workflow runs outside
+  `.github` is still the PR's own code. A dedicated App attests for itself.
 - The PR is not a draft, shares its head with no other PR, and is unchanged in the final readback.
 
 A human declares builders with `builder:<provider>` labels on the PR: `anthropic`, `google`, `openai`,
-`xiaomi`, `human` or `automation`, several for joint work. Undeclared or unknown is `manual_required`.
+`xiaomi` or `human`, several for joint work. Undeclared or unknown is `manual_required`; so is
+`automation`, which does not say which provider wrote the change.
 
 | Builder | Independent reviewers | Decision (1 required) |
 |---|---|---|
-| `anthropic`, `google`, `human`, `automation` | Xiaomi, OpenAI | Satisfied |
+| `anthropic`, `google`, `human` | Xiaomi, OpenAI | Satisfied |
 | `openai` (such as Codex) | Xiaomi only | Satisfied |
 | `xiaomi` | OpenAI only | Satisfied |
 | Both `openai` and `xiaomi` | None | `manual_required` |
@@ -62,12 +69,13 @@ A label is a declaration, not proof: anyone able to edit the PR can set one, so 
 reviewers from the independent count. Labels survive a push; relabel when the builder changes.
 
 A new Check is appended only when the decision changes; earlier results are never edited.
-Unreadable evidence replaces an earlier `success` with `failure` only while the gate can still list
-the PR and read its own history; otherwise the old `success` stays (GATE-2 below). Fork and non-default PRs get no
+Unreadable evidence replaces an earlier decision with `failure` while the gate can still list the PR and
+read its own history; otherwise the old decision stays visible, but it was never a `success`. Fork and non-default PRs get no
 Check. `success` is not an approval: a human decides the merge.
 
-Limits: re-evaluation depends on polling, so an old `success` survives until the next poll after
-the base moves. Requiring the gate therefore also needs strict up-to-date branches. Webhook
+Limits: re-evaluation depends on polling, so a decision can be out of date. Requiring it for merging would
+need enforcement at merge time that re-checks current evidence and fails closed; that is not implemented,
+so the gate is advisory only. Webhook
 ingress (P2) and the fix handoff (P3) are not implemented: host, budget and approver are undecided.
 
 ### Reviewer contract
@@ -95,7 +103,7 @@ Cost estimate ($1 input / $5 output per million tokens, checked 2026-11-30): abo
 4k output; about $0.15 at the request limit (assumed 65k input tokens) and output limit. Neither is measured,
 and neither is an enforced monetary cap.
 
-### Open findings that block activation
+### Findings from the post-merge review
 
 Post-merge review of `73cd252..686c746` by OpenAI Codex (`gpt-6.2-sol`), 2026-11-30, and its re-check of
 `9492908`, which found the first fix incomplete. A third check, of `fd90d80`, required F1 to F4 and suggested F5 and F6.
@@ -103,14 +111,14 @@ A fourth, of `3dfcc0d`, required AR-R1 (an older base could supply an older cont
 and AR-R3. The automatic-review findings (AR-1 to AR-5, RECHECK-1 to RECHECK-6, F1 to F6, AR-R1 to AR-R3) are addressed in source, with the limits stated in the
 [automatic review guide](automatic-dual-review.md#resource-and-retry-limits); nothing is accepted live.
 One claim in RECHECK-1 did not match this repository: its `pull_request_target` runs report the PR head as
-`head_sha`. The findings below are not fixed, and the hub and gate stay off:
+`head_sha`. None of the fixes below is accepted live, and the hub and gate stay off:
 
-- **GATE-1 (blocking):** App ID and Check name do not prove which CI ran; a PR-controlled workflow can
-  publish the same name through the same App.
-- **GATE-2 (blocking):** an earlier `success` can survive failed PR discovery, unreadable gate history or a
-  changed builder label. Do not require the Check for merging.
-- **GATE-3 (important):** a receipt whose Check concluded `failure` can be accepted, and its identity is
-  computed from the current PR instead of verified against the one the producer wrote.
+- **GATE-1 (blocking), fixed in source:** App ID and Check name did not prove which CI ran. Actions Checks are now
+  traced to the required workflow's run and job, and changes under `.github` need a human.
+- **GATE-2 (blocking), removed by design:** an earlier `success` could outlive its evidence. The gate no longer
+  reports `success`. Merge-time enforcement remains unimplemented: do not require the Check for merging.
+- **GATE-3 (important), fixed in source:** the receipt's Check conclusion must agree with its body, the producer
+  records the canonical identity, the gate compares it, and `builder:automation` counts as undeclared.
 - **HUB-1 (important), fixed in source:** the signed one-shot envelope was passed as a step environment value,
   which the runner logs. It is now read from the event file, and the job condition uses a separate flag.
 
@@ -127,20 +135,21 @@ Confirm each stage before the next. One stage's success does not authorize the n
 3. **One-shot review (paid, at most 9 HTTP attempts):** register a public key in
    `config/central-one-shot-trust.json` and accept one small PR with a signed envelope, following
    the [one-shot guide](central-one-shot.md). Only this accepts live OIDC, JWKS and the ledger.
-4. **Gate (free):** enroll one repository in `config/review-policy.json`, then set
-   `gate_mode: shadow` and `CENTRAL_REVIEW_GATE=true`. Confirm on GitHub that failed, skipped and
-   other-App same-name Checks do not pass.
-5. **Require it:** in that repository's ruleset, require the Check from the expected App with
-   strict up-to-date branches. Confirm a merge is actually refused, and check bypass actors.
+4. **Gate (free):** grant the App read access to Actions, enroll one repository in
+   `config/review-policy.json`, then set `gate_mode: shadow` and `CENTRAL_REVIEW_GATE=true`. Confirm on GitHub
+   that failed, skipped, other-App and API-created same-name Checks do not pass.
+5. **Do not require it:** the Check never reports `success`. Requiring it would block every merge, and
+   enforcement at merge time is not implemented.
 6. **Recurring review (paid, at most 6 reservations a day):** set both config flags true, set
    `CENTRAL_REVIEW_SINCE` to the current UTC time, and set `CENTRAL_REVIEW_ENABLED=true` last.
 
-One policy entry (example values; read `app_id` from the target repository's CI Check):
+One policy entry (example values; read `app_id` from the target repository's CI Check; `workflow_path` is
+required for GitHub Actions, 15368, and `null` for any other App):
 
 ```json
 {"full_name": "moruku36/example", "repository_id": 1,
  "minimum_reviewer_providers": 2, "minimum_independent_reviewers": 1,
- "required_checks": [{"name": "check", "app_id": 1}],
+ "required_checks": [{"name": "check", "app_id": 15368, "workflow_path": ".github/workflows/ci.yml"}],
  "accepted_controller_revisions": []}
 ```
 

@@ -27,6 +27,7 @@ from __future__ import annotations
 from contextlib import redirect_stderr, redirect_stdout
 import json
 import os
+import re
 import sys
 import time
 
@@ -45,6 +46,11 @@ from _central_review_hub_support import (  # noqa: E402,F401 (re-exported API)
     strict_json, token, utc, validate_config,
 )
 from review_contracts import load_policy  # noqa: E402
+
+
+def installation_id(environ):
+    value = environ.get("INSTALLATION_ID", "")
+    return int(value) if re.fullmatch(r"[1-9][0-9]{0,15}", value) else None
 
 
 def one_shot_text(environ):
@@ -113,7 +119,8 @@ def main():
                                   auto, limits, deadline, lane, binary, diff, snapshots,
                                   attempt_cap, attempt_deadline),
                               preflight=lambda: preflight(auto), deadline=deadline,
-                              policy=policy, revision=revision)
+                              policy=policy, revision=revision,
+                              installation_id=installation_id(os.environ))
                     summary = hub.run_one_shot(envelope) if one_shot else hub.run()
     except Exception:
         summary["failed_or_unknown"] = 1
