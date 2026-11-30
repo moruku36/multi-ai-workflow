@@ -14,6 +14,10 @@
 
 `dual_review.py` prepares a same-base/head Alibaba + Cloudflare handoff and checks recorded lane status. The complete pinned Cloudflare skill is repository-local. This tool invokes neither reviewer. See [setup, limitations and remaining adapters](../docs/dual-review.md).
 
+## Automatic review
+
+`automatic_dual_review.py` is the PR controller. `review_admission.py` decides who may spend and keeps the daily ledger, `review_response.py` rebuilds provider replies before the CLI sees them, and `review_lane_worker.py` runs each lane in a process that is killed at its deadline. See [limits and activation](../docs/automatic-dual-review.md).
+
 ## Central hub
 
 `central_review_hub.py` (paid review) and `central_review_observe.py` (unpaid ledger and shadow gate) are off by default. See [operations](../docs/review-operations.md).
