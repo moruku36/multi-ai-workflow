@@ -104,8 +104,8 @@ the result is `STALE`. "Behind main" means that the base recorded in the PR is n
 stops before spending; update it first. The check does not prove that the head contains that tip. The
 no-replay guarantee lasts as long as GitHub retains the Check and lists it. A lost
 reservation response, interruption or unknown model result requires manual
-reconciliation; do not erase the marker or blindly rerun. New head/base pairs
-are new billable reviews. GitHub may coalesce pending concurrency jobs during
+reconciliation; do not erase the marker or blindly rerun. A new head/base pair
+gets its own reservation if admitted; only provider attempts may be billed. GitHub may coalesce pending concurrency jobs during
 rapid updates; only the latest surviving head is guaranteed to be scheduled,
 not every transient commit. Base-only branch movement does not itself trigger
 a run; update the PR to obtain a fresh binding.

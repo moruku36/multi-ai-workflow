@@ -54,18 +54,18 @@ Text version: the automatic review and the offline CI run for this repository. T
 flowchart TD
     P["PR opened, pushed,<br/>reopened or marked ready"] --> S{{"Human author, ready,<br/>this repository, base main?"}}
     S -- no --> N["Not reviewed<br/>no provider call"]
-    S -- yes --> V{{"Switch on, signal, keys,<br/>paths and sizes valid,<br/>PR and base unchanged,<br/>daily limit not reached?"}}
-    V -- no --> X["dual-review-run fails<br/>no provider call"]
+    S -- yes --> V{{"Switch on, signal, keys,<br/>paths and sizes valid,<br/>PR binding still matches,<br/>recorded base is<br/>the tip of main,<br/>daily limit not reached?"}}
+    V -- no --> X["Stopped<br/>no provider call"]
     V -- yes --> B["Reserve this base and head<br/>not itself a charge"]
-    B -- "re-check PR and day" --> A["First: bug lane<br/>Xiaomi, at most 8 attempts<br/>may be billed"]
-    A -- "re-check PR and day" --> T["Then: security lane<br/>OpenAI, at most 1 attempt<br/>may be billed"]
+    B -- "re-check PR binding and day" --> A["First: bug lane<br/>Xiaomi, at most 8 attempts<br/>may be billed"]
+    A -- "re-check PR binding and day" --> T["Then: security lane<br/>OpenAI, at most 1 attempt<br/>may be billed"]
     T --> K["dual-review-receipt Check"]
     K --> H{{"Human judges findings"}}
     H -- "fix and push" --> P
     H -- accept --> M["Human authorizes the merge"]
 ```
 
-Text version: only a ready pull request by a human account in this repository, against `main`, is considered. Before reserving, the run checks the switch, the first-attempt signal, the pinned CLI and skill, the keys, the paths, the source and request sizes, that the PR is unchanged, that its recorded base is the current tip of `main`, and the daily limit. The recorded base does not prove that the head contains that tip; the review covers the changes since the merge base. One reservation, never replayed, is then made for that exact base and head. A reservation is a Check and a ledger entry. It uses one of the day's 30 places but is not itself a charge; every provider attempt may be billed, even a failed one. The lanes run one after the other. Before each, the PR and the UTC day are checked again, and a lane whose check fails is not started. A failure of the first lane does not itself stop the second. A failed, unstarted or stale lane makes the result a failure. A new push can start another billable review if it is admitted. [Limits in full](docs/automatic-dual-review.md#resource-and-retry-limits).
+Text version: only a ready pull request by a human account in this repository, against `main`, is considered. Before reserving, the run checks the switch, the first-attempt signal, the pinned CLI and skill, the keys, the paths, the source and request sizes, that the PR is still open with the same repository, target branch, base and head, that its recorded base is the current tip of `main`, and the daily limit. The recorded base does not prove that the head contains that tip; the review covers the changes since the merge base. One reservation, never replayed, is then made for that exact base and head. A reservation is a Check and a ledger entry. It uses one of the day's 30 places but is not itself a charge; every provider attempt may be billed, even a failed one. The lanes run one after the other. Before each, that binding and the UTC day are checked again, and a lane whose check fails is not started. A failure of the first lane does not itself stop the second. A failed, unstarted or stale lane makes the result a failure. A new push can start another billable review if it is admitted. [Limits in full](docs/automatic-dual-review.md#resource-and-retry-limits).
 
 ### Where code and keys go
 
