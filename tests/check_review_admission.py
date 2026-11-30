@@ -25,7 +25,7 @@ from check_review_preflight import BASE, HEAD, ready, offline
 ROOT = Path(__file__).resolve().parents[1]
 DAY = "2026-11-30"
 LIMIT = admission.MAX_RESERVATIONS_PER_UTC_DAY
-NEARLY_FULL = list(range(1, LIMIT))
+NEARLY_FULL = tuple(range(1, LIMIT))
 HTTP = http.client.HTTPConnection
 
 
@@ -152,7 +152,7 @@ class Admission(unittest.TestCase):
     def test_last_reservation_of_the_day_is_the_limit(self):
         self.ledger([])
         self.ledger(NEARLY_FULL)
-        for before in (NEARLY_FULL + [LIMIT], list(range(1, LIMIT + 3))):
+        for before in (range(1, LIMIT + 1), range(1, LIMIT + 3)):
             with self.assertRaises(ValueError):
                 self.ledger(before)
 
