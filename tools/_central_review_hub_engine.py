@@ -11,7 +11,7 @@ import time
 import uuid
 
 if __package__:
-    from .review_contracts import policy_digest, source_manifest
+    from .review_contracts import job_identity, lane_engines, policy_digest, source_manifest
     from .review_providers import INDEPENDENCE
     from ._central_review_hub_support import (
         ANCHOR,
@@ -38,7 +38,7 @@ if __package__:
         validate_config,
     )
 else:
-    from review_contracts import policy_digest, source_manifest
+    from review_contracts import job_identity, lane_engines, policy_digest, source_manifest
     from review_providers import INDEPENDENCE
     from _central_review_hub_support import (
         ANCHOR,
@@ -235,7 +235,8 @@ class Hub:
     """The injected seams never replace production lanes with synthetic success."""
 
     def __init__(self, config, *, api, sources, lanes, preflight, now=None, deadline=None,
-                 policy=None, revision=None):
+                 policy=None, revision=None, app_id=None):
+        self.app_id = app_id
         self.config = validate_config(config)
         self.limits = config["limits"]
         self.api, self.sources, self.lanes, self.preflight = api, sources, lanes, preflight
@@ -280,6 +281,23 @@ class Hub:
             self.aggregate["status"] = "BLOCKED_OR_UNKNOWN"
             self.aggregate["failed_or_unknown"] = max(1, self.aggregate["failed_or_unknown"])
             return dict(self.aggregate)
+
+    def identity(self, repository, number, base, head, report):
+        """Digest of the canonical identity this run actually reviewed; None if not enrolled.
+
+        Observed values only. The gate compares digests, so it never has to assume which
+        pull request, repository or App an existing receipt was made for.
+        """
+        if report["policy_digest"] is None or self.app_id is None:
+            return None
+        repo = object_api(self.api, "GET", f"/repos/{repository}")
+        require(repo.get("full_name") == repository)
+        return job_identity(
+            app_id=self.app_id, repository_id=positive(repo.get("id")),
+            pr_number=number, head_sha=head, base_sha=base, merge_base_sha=report["base_sha"],
+            policy_digest=report["policy_digest"], controller_sha=report["controller_sha"],
+            engines=lane_engines(report["lanes"]),
+            source_manifest_digest=report["source_manifest_digest"])[1]
 
     def target_seconds(self):
         """Worst-case wall time of one target: fetch, both lanes and Check writes."""
@@ -494,6 +512,13 @@ class Hub:
                         stale = moved or current(self.api, repository, number, since) != (base, head)
                     except Exception:
                         stale = True  # Unverifiable current revision is a failure.
+                    report["identity_digest"] = None
+                    if complete and not stale:
+                        try:
+                            report["identity_digest"] = self.identity(
+                                repository, number, base, head, report)
+                        except Exception:
+                            pass  # The gate rejects a receipt without its identity.
                     report["status"] = ("STALE_OR_UNVERIFIABLE" if stale else
                                         "BOTH_RECORDED_NOT_ACCEPTED" if complete else "INCOMPLETE")
                     conclusion = ("failure" if stale or not complete else

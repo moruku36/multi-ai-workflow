@@ -44,7 +44,7 @@ def enrollment(name, identity):
 RULES = [
     {"type": "required_status_checks", "parameters": {
         "strict_required_status_checks_policy": True,
-        "required_status_checks": [{"context": GATE, "integration_id": APP}]}},
+        "required_status_checks": [{"context": "unit tests", "integration_id": APP}]}},
     {"type": "pull_request", "parameters": {
         "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True,
         "require_last_push_approval": True}},
@@ -74,7 +74,7 @@ class FakeGitHub:
 
 
 def run(api, policy=OFF, since=SINCE):
-    return observe.observe(api, CONFIG, policy, app_id=APP, installation_id=100, since=since)
+    return observe.observe(api, CONFIG, policy, app_id=APP, since=since)
 
 
 class ObserveCases(unittest.TestCase):
@@ -135,24 +135,25 @@ class ObserveCases(unittest.TestCase):
 
 class ProtectionCases(unittest.TestCase):
     def test_each_missing_requirement_is_reported(self):
-        self.assertEqual(protection.audit(RULES, app_id=APP)["missing"], [])
-        self.assertEqual(protection.audit([], app_id=APP)["missing"],
-                         list(protection.REQUIREMENTS))
-        for app in (APP + 1, None):
-            self.assertIn("gate_source_pinned",
-                          protection.audit(self.pinned(app), app_id=APP)["missing"])
-        self.assertFalse(protection.audit(RULES, app_id=APP)["protection_verified"])
+        self.assertEqual(protection.audit(RULES)["missing"], [])
+        self.assertEqual(protection.audit([])["missing"],
+                         [n for n in protection.REQUIREMENTS if n != "shadow_gate_not_required"])
+        self.assertFalse(protection.audit(RULES)["protection_verified"])
 
-    def pinned(self, app):
-        return [{"type": "required_status_checks", "parameters": {
-            "required_status_checks": [{"context": GATE, "integration_id": app}]}}]
+    def test_requiring_the_shadow_gate_is_reported_as_a_defect(self):
+        for app in (APP, APP + 1, None):
+            rules = RULES + [{"type": "required_status_checks", "parameters": {
+                "required_status_checks": [{"context": GATE, "integration_id": app}]}}]
+            result = protection.audit(rules)
+            self.assertEqual(result["missing"], ["shadow_gate_not_required"])
+            self.assertFalse(result["rules_complete"])
 
     def test_malformed_or_truncated_rules_raise(self):
         for rules in (None, {}, [1], [{"type": 1}], [{"type": "deletion", "parameters": 1}],
                       [{"type": "required_status_checks", "parameters": {}}],
                       [{"type": "deletion"}] * protection.MAX_RULES):
             with self.assertRaises(Exception):
-                protection.audit(rules, app_id=APP)
+                protection.audit(rules)
 
 
 class EntryCases(unittest.TestCase):
@@ -171,8 +172,7 @@ class EntryCases(unittest.TestCase):
 
     def test_provider_key_or_untrusted_ref_blocks_before_any_request(self):
         env = {"CENTRAL_REVIEW_OBSERVE": "true", "GITHUB_REPOSITORY": observe.HUB,
-               "GITHUB_REF": "refs/heads/main", "GH_TOKEN": "fixture", "APP_ID": "77",
-               "INSTALLATION_ID": "100"}
+               "GITHUB_REF": "refs/heads/main", "GH_TOKEN": "fixture", "APP_ID": "77"}
         with patch.object(observe, "GitHub") as network:
             for change in ({"MIMO_API_KEY": "key"}, {"OPENAI_API_KEY": "key"}, {"GITHUB_REF": "refs/heads/feature"},
                            {"GITHUB_REPOSITORY": "someone/fork"}):
@@ -182,8 +182,7 @@ class EntryCases(unittest.TestCase):
 
     def test_enabled_observe_prints_only_the_fixed_summary(self):
         env = {"CENTRAL_REVIEW_OBSERVE": "true", "GITHUB_REPOSITORY": observe.HUB,
-               "GITHUB_REF": "refs/heads/main", "GH_TOKEN": "fixture", "APP_ID": "77",
-               "INSTALLATION_ID": "100"}
+               "GITHUB_REF": "refs/heads/main", "GH_TOKEN": "fixture", "APP_ID": "77"}
         api = FakeGitHub([repository("one", 1)])
         with patch.object(observe, "GitHub", return_value=api):
             code, summary = self.main("observe", **env)
@@ -191,13 +190,13 @@ class EntryCases(unittest.TestCase):
         self.assertEqual(summary["inventory"]["total"], 1)
 
     def test_gate_mode_off_reads_and_writes_nothing(self):
-        result = observe.gate(FakeGitHub([]), CONFIG, OFF, app_id=APP, installation_id=100,
+        result = observe.gate(FakeGitHub([]), CONFIG, OFF, app_id=APP,
                               controller_sha="9" * 40, now=NOW)
         self.assertEqual(result["repositories"], 0)
         policy = {"schema_version": 1, "gate_mode": "shadow",
                   "repositories": [enrollment("gone", 9), enrollment("one", 1)]}
         api = FakeGitHub([repository("one", 1)])
-        result = observe.gate(api, CONFIG, policy, app_id=APP, installation_id=100,
+        result = observe.gate(api, CONFIG, policy, app_id=APP,
                               controller_sha="9" * 40, now=NOW)
         self.assertEqual((result["repositories"], result["failed_or_unknown"]), (1, 1))
 

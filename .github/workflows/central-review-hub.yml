@@ -39,6 +39,16 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
+      - name: Require the installation mask
+        env:
+          INSTALLATION_MASK: ${{ secrets.APP_INSTALLATION_MASK }}
+        # The token action can log the installation ID when it fails or under debug logging.
+        # As a registered secret the runner masks it; without that, no token is requested.
+        run: |
+          if [[ "${RUNNER_DEBUG:-}" == 1 || ! "$INSTALLATION_MASK" =~ ^[1-9][0-9]{5,15}$ ]]; then
+            echo 'blocked: installation mask missing or debug logging enabled'
+            exit 1
+          fi
       - name: Create installation token for all installed repositories
         id: app-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
@@ -61,6 +71,8 @@ jobs:
       - name: Run central source review coordinator
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          # Already public on every Check this App writes; the installation ID is not needed.
+          APP_ID: ${{ vars.APP_ID }}
           MIMO_API_KEY: ${{ secrets.MIMO_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OCR_BINARY: ${{ runner.temp }}/opencodereview

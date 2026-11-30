@@ -7,6 +7,9 @@
 > **Implementation status, 2026-11-30:** P0 reconciliation, the P1 `review_contracts` / `review_merge_gate` /
 > `check_review_gate`, and the P2 ledger and protection audit are [in source](review-operations.md). All gates are
 > off and none of T01–T14 is accepted live. Webhook ingress and P3 are not started. The text below is kept as dated.
+> **Superseded:** the mapping of `pass` to a successful Check and the rollout that requires it for merging are not
+> implemented. The shadow gate never reports success and must not be required; the audit counts requiring it as a defect.
+> The job identity uses the public App ID where the design names the installation.
 
 ## Current truth
 
