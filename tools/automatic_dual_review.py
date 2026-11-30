@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import subprocess
 import sys
@@ -17,6 +18,7 @@ import threading
 import time
 
 import dual_review
+import ocr_local_replies
 import ocr_mimo_connection as connection
 from ocr_mimo_review import MAX_CALLS, ReviewRelay
 from ocr_review_diagnostics import (
@@ -55,6 +57,25 @@ class BoundedReviewRelay(ReviewRelay):
         self.stop_reason = None
         self.attempt_cap = effective_attempt_cap(attempt_cap, MAX_LANE_CALLS)
         self.payload_budget = PayloadBudget(self.attempt_cap)
+        # Serialized diff size of every reviewed file; empty forwards everything.
+        self.diff_sizes, self.local_replies = {}, 0
+
+    def local_reply(self, raw, authorization, path):
+        """A locally known planning answer. Never sent, charged or counted as an attempt."""
+        if (path != '/v1/chat/completions' or len(raw) > MAX_REQUEST_BYTES
+                or not secrets.compare_digest(authorization, f'Bearer {self.token}')):
+            return None
+        try:
+            payload = json.loads(raw)
+            if payload.get('model') != connection.MODEL or payload.get('stream') not in (None, False):
+                return None
+            text = ocr_local_replies.answer(payload, self.diff_sizes)
+        except Exception:
+            return None  # The inherited exchange decides about anything unusual.
+        if text is None:
+            return None
+        self.local_replies += 1
+        return ocr_local_replies.completion(connection.MODEL, text)
 
     def exchange(self, raw, authorization, path):
         # Stop before the inherited exchange increments its HTTP-attempt count.
@@ -67,7 +88,8 @@ class BoundedReviewRelay(ReviewRelay):
                                     else 'deadline')
             self.halted = True
             raise connection.ProbeError('review stopped; outcome may be unknown')
-        return super().exchange(raw, authorization, path)
+        reply = self.local_reply(raw, authorization, path)
+        return super().exchange(raw, authorization, path) if reply is None else reply
 
     def _forward(self, body):
         if self.attempt_deadline is not None and time.monotonic() >= self.attempt_deadline:
@@ -345,6 +367,11 @@ def alibaba(binary, snapshots, *, attempt_cap=None, attempt_deadline=None):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(pair[1], encoding='utf-8')
         git(repo, 'add', '--all', '--force')
+        relay.diff_sizes = {
+            path: ocr_local_replies.serialized(git(
+                repo, 'diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-renames', 'HEAD',
+                '--', ':(literal)' + path).decode('utf-8'))
+            for path, pair in snapshots.items() if pair[1] is not None}
         output = scratch / 'review.json'
         # Pinned v1.13.7 selection.go and rules/system_rules.go support this
         # include. --no-filter only disables comment post-filtering. Keep policy
@@ -458,6 +485,7 @@ def alibaba(binary, snapshots, *, attempt_cap=None, attempt_deadline=None):
         raise error from None
     stats = relay_diagnostics('alibaba', 'internal', relay, cli_exit_code)
     return {'findings': findings, 'unresolved': [], 'binary_sha256': digest,
+            'local_replies': relay.local_replies,
             **review_providers.reviewer('alibaba', connection.MODEL),
             **{key: value for key, value in stats.items() if key != 'failure_stage'}}
 
