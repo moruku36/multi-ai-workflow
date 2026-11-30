@@ -9,6 +9,7 @@
 > off and none of T01–T14 is accepted live. Webhook ingress and P3 are not started. The text below is kept as dated.
 > **Superseded:** the mapping of `pass` to a successful Check and the rollout that requires it for merging are not
 > implemented. The shadow gate never reports success and must not be required; the audit counts requiring it as a defect.
+> The job identity uses the public App ID where the design names the installation.
 
 ## Current truth
 

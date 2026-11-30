@@ -47,7 +47,7 @@ def usable(api):
     return time.monotonic() < api.deadline if hasattr(api, "deadline") else True
 
 
-def observe(api, config, policy, *, app_id, installation_id, since):
+def observe(api, config, policy, *, app_id, since):
     limits = config["limits"]
     repos = pages(api, "/installation/repositories?", "repositories",
                   limits["installation_repositories"])
@@ -55,7 +55,9 @@ def observe(api, config, policy, *, app_id, installation_id, since):
     unavailable = {"protection": 0, "pulls": 0}
     audited = complete_rules = 0
     for repo in repos:
-        facts[repo["id"]] = {"installation_id": installation_id}
+        # The listing itself proves the installation. Its account-specific ID is neither
+        # needed nor available here; the inventory only asks whether one exists.
+        facts[repo["id"]] = {"installation_id": app_id}
         eligible = eligible_repo(repo)
         if eligible is None:
             continue  # Still an inventory entry, with its exclusion reason.
@@ -112,7 +114,7 @@ def observe(api, config, policy, *, app_id, installation_id, since):
             "attention": sorted(attention, key=lambda row: row["full_name"].lower())[:100]}
 
 
-def gate(api, config, policy, *, app_id, installation_id, controller_sha, now):
+def gate(api, config, policy, *, app_id, controller_sha, now):
     if policy["gate_mode"] != "shadow":
         return {"gate_mode": policy["gate_mode"], "repositories": 0, "states": {},
                 "failed_or_unknown": 0}
@@ -126,7 +128,7 @@ def gate(api, config, policy, *, app_id, installation_id, controller_sha, now):
             counts, _receipts = review_merge_gate.run_repository(
                 api, rule, policy, limits=limits, default_branch=eligible[1], app_id=app_id,
                 pulls=open_pulls(api, rule["full_name"], limits),
-                installation_id=installation_id, controller_sha=controller_sha, now=now)
+                controller_sha=controller_sha, now=now)
             for state, count in counts.items():
                 states[state] = states.get(state, 0) + count
             done += 1
@@ -152,18 +154,16 @@ def main(argv):
                 config, policy = load_config(), load_policy()
                 api = GitHub(config["limits"],
                              time.monotonic() + config["limits"]["run_timeout_seconds"])
-                app_id, installation = env_id("APP_ID"), env_id("INSTALLATION_ID")
+                app_id = env_id("APP_ID")
                 now = datetime.now(timezone.utc)
                 if mode == "observe":
                     since = os.environ.get("CENTRAL_REVIEW_SINCE") or None
                     if since is not None:
                         utc(since)
-                    result = observe(api, config, policy, app_id=positive(app_id),
-                                     installation_id=installation, since=since)
+                    result = observe(api, config, policy, app_id=positive(app_id), since=since)
                     failed = not result["complete"]
                 else:
-                    result = gate(api, config, policy, app_id=app_id,
-                                  installation_id=installation, now=now,
+                    result = gate(api, config, policy, app_id=app_id, now=now,
                                   controller_sha=sha(os.environ.get("GITHUB_SHA")))
                     failed = bool(result["failed_or_unknown"])
                 summary = {"mode": mode, "status": "INCOMPLETE" if failed else "COMPLETE",

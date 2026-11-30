@@ -43,7 +43,7 @@ satisfy a merge requirement. Its decision is `pass`, shown for a human as `actio
 these hold:
 
 - The expected App's receipt matches the current base tip, head, merge base, policy and controller, its Check
-  conclusion agrees with its body, and the digest its producer recorded of the identity (installation, repository,
+  conclusion agrees with its body, and the digest its producer recorded of the identity (App, repository,
   PR, commits, policy, controller, engines, sources) equals the one being evaluated. The identity itself is not published.
 - Both lanes completed, identity (engines, source manifest) is whole, findings and gaps are zero.
 - There are as many distinct reviewer providers as the policy requires (2), and at least
@@ -71,8 +71,8 @@ the PR: `anthropic`, `google`, `openai`,
 | `xiaomi` | OpenAI only | Satisfied |
 | Both `openai` and `xiaomi` | None | `manual_required` |
 
-A label is a declaration, not proof: anyone able to edit the PR can set one, so it only ever removes
-reviewers from the independent count. Labels survive a push, so a label for an earlier head is ignored and the
+A label is a trusted declaration, not proof: anyone able to edit the PR can set one. A valid one is what lets
+the independence rule be evaluated at all, and each named provider is then removed from the independent count. Labels survive a push, so a label for an earlier head is ignored and the
 new head is undeclared until a human labels it.
 
 A new Check is appended only when the decision changes; earlier results are never edited.
@@ -150,7 +150,8 @@ Confirm each stage before the next. One stage's success does not authorize the n
    the [one-shot guide](central-one-shot.md). Only this accepts live OIDC, JWKS and the ledger.
 4. **Gate (free):** grant the App read access to Actions, enroll one repository in
    `config/review-policy.json`, then set `gate_mode: shadow` and `CENTRAL_REVIEW_GATE=true`. Confirm on GitHub
-   that failed, skipped, other-App and API-created same-name Checks do not pass.
+   that failed, skipped, other-App and API-created Actions Checks of the same name do not pass. A Check that the
+   configured dedicated App creates is its attestation and is accepted.
 5. **Do not require it:** the Check never reports `success`. Requiring it would block every merge, and
    enforcement at merge time is not implemented.
 6. **Recurring review (paid, at most 6 reservations a day):** set both config flags true, set

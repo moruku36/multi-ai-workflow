@@ -41,7 +41,7 @@ Check名は`global-review/merge-gate`です。**`success`・`neutral`・`skipped
 次をすべて満たす場合だけ判定が`pass`になり、人が見るための`action_required`として表示します。
 
 - 期待するAppのreceiptが、現在のbase先端・head・merge-base・policy・controllerに一致し、Checkの結論が本文と合い、
-  生成側が記録したidentity（installation・repo・PR・commit・policy・controller・engine・source）のdigestが評価対象と等しい。
+  生成側が記録したidentity（App・repo・PR・commit・policy・controller・engine・source）のdigestが評価対象と等しい。
   identity自体は公開しない。
 - 両laneが完了し、identity（engine・source manifest）が揃い、指摘とgapが0件。
 - 異なるreviewer providerがpolicyの数だけあり（既定2）、申告された実装者のどれとも異なるものが
@@ -66,8 +66,8 @@ Check名は`global-review/merge-gate`です。**`success`・`neutral`・`skipped
 | `xiaomi` | OpenAIのみ | 条件を満たす |
 | `openai`と`xiaomi`の両方 | なし | `manual_required` |
 
-labelは申告であって証明ではありません。PRを変更できる主体は付けられるため、申告は独立レビュアーを
-減らす方向にだけ効きます。pushしてもlabelは残るため、以前のheadのlabelは無視し、新しいheadは人が付けるまで未申告です。
+labelは信頼して受け取る申告であって証明ではなく、PRを変更できる主体なら付けられます。有効な申告があって初めて独立性を
+判定でき、申告されたproviderは独立レビュアーの数から除かれます。pushしてもlabelは残るため、以前のheadのlabelは無視し、新しいheadは人が付けるまで未申告です。
 
 判定が変わった時だけ新しいCheckを追記し、過去の結果は編集しません。証拠を読めない場合に
 以前の判定を`failure`で置き換えるのは、gateがPR一覧と自身の履歴を読める間だけです。
@@ -138,7 +138,8 @@ PRのhead）。以下の修正はいずれもliveで未受入で、hubとgateは
    [単発手順](central-one-shot.ja.md)の署名envelopeで小さいPR 1件を受け入れる。
    OIDC・JWKS・台帳の実受入はここで初めて成立する。
 4. **gate（無料）**：AppへActionsの読取り権限を付け、`config/review-policy.json`に1 repoを登録し、`gate_mode: shadow`と
-   `CENTRAL_REVIEW_GATE=true`を設定する。失敗・skip・別App・API作成の同名CheckがGitHub上で通らないことを確認する。
+   `CENTRAL_REVIEW_GATE=true`を設定する。失敗・skip・別App・API作成のActions同名CheckがGitHub上で通らないことを確認する。
+   設定した専用App自身が作ったCheckは、そのAppの証明として受け入れる。
 5. **必須化しない**：このCheckは`success`を出さないため、必須にすると全てのmergeが止まる。
    merge時の強制は未実装。
 6. **定期レビュー（有料、1日最大6予約）**：config両フラグをtrueにし、その時点のUTC時刻を

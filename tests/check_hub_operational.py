@@ -284,7 +284,7 @@ class HubLivenessCases(unittest.TestCase):
     def identified(self, lane_changes=None, **attributes):
         h = Harness(self)
         controller = h.controller()
-        controller.revision, controller.installation_id = REVISION, 100
+        controller.revision, controller.app_id = REVISION, 100
         controller.policy = {"schema_version": 1, "gate_mode": "shadow", "repositories": [{
             "full_name": TARGET, "repository_id": 1, "minimum_reviewer_providers": 2,
             "minimum_independent_reviewers": 1, "required_checks": [],
@@ -310,7 +310,7 @@ class HubLivenessCases(unittest.TestCase):
         self.assertEqual(controller.run(ENV)["completed"], 1)
         saved = report(h.receipts()[0])
         _identity, digest = contracts.job_identity(
-            installation_id=100, repository_id=repository_id, pr_number=pull()["number"],
+            app_id=100, repository_id=repository_id, pr_number=pull()["number"],
             head_sha=HEAD, base_sha=BASE, merge_base_sha=saved["base_sha"],
             policy_digest=saved["policy_digest"], controller_sha=REVISION,
             engines=contracts.lane_engines(saved["lanes"]),
@@ -318,11 +318,11 @@ class HubLivenessCases(unittest.TestCase):
         self.assertEqual(saved["identity_digest"], digest)
         # The public receipt carries the digest only, not the account's numbers.
         self.assertNotIn("identity", saved)
-        self.assertNotIn("installation_id", json.dumps(saved))
+        self.assertNotIn("installation", json.dumps(saved))
         self.assertNotIn("4242", json.dumps(saved))
 
     def test_identity_is_absent_rather_than_guessed(self):
-        for lanes, attributes in ((None, {"policy": None}), (None, {"installation_id": None}),
+        for lanes, attributes in ((None, {"policy": None}), (None, {"app_id": None}),
                                   ({"binary_sha256": None, "skill_revision": None}, {}),
                                   (None, {"revision": None})):
             h, controller = self.identified(lanes, **attributes)
@@ -353,11 +353,20 @@ class HubLivenessCases(unittest.TestCase):
             self.assertEqual(state["reads"], 2)
             self.assertIsNone(saved["identity_digest"])
 
-    def test_installation_id_is_numeric_or_absent(self):
-        self.assertEqual(hub.installation_id({"INSTALLATION_ID": "100"}), 100)
+    def test_app_id_is_numeric_or_absent(self):
+        self.assertEqual(hub.app_id({"APP_ID": "100"}), 100)
         for value in ("", "0", "01", "-1", "1.0", "x", "1" * 17, "1\n"):
-            self.assertIsNone(hub.installation_id({"INSTALLATION_ID": value}))
-        self.assertIsNone(hub.installation_id({}))
+            self.assertIsNone(hub.app_id({"APP_ID": value}))
+        self.assertIsNone(hub.app_id({}))
+
+    def test_no_workflow_or_tool_handles_the_installation_id(self):
+        root = Path(__file__).resolve().parents[1]
+        for path in sorted((root / ".github/workflows").glob("*.yml")):
+            text = path.read_text(encoding="utf-8").lower()
+            for name in ("installation-id", "installation_id", "outputs.app-token", "tojson(steps"):
+                self.assertNotIn(name, text, path.name)
+        for path in sorted((root / "tools").glob("*.py")):
+            self.assertNotIn("INSTALLATION_ID", path.read_text(encoding="utf-8"), path.name)
 
 
 if __name__ == "__main__":

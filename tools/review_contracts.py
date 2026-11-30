@@ -230,11 +230,15 @@ def lane_engines(lanes):
         return None
 
 
-def job_identity(*, installation_id, repository_id, pr_number, head_sha, base_sha,
+def job_identity(*, app_id, repository_id, pr_number, head_sha, base_sha,
                  merge_base_sha, policy_digest, controller_sha, engines,
                  source_manifest_digest):
-    """Design section 5 projection. Transport and display metadata stay out."""
-    for value in (installation_id, repository_id, pr_number):
+    """Design section 5 projection. Transport and display metadata stay out.
+
+    The App ID stands in for the installation: it is public on every Check, while an
+    installation ID is account-specific and would appear in step environments and logs.
+    """
+    for value in (app_id, repository_id, pr_number):
         positive(value)
     for value in (head_sha, base_sha, merge_base_sha, controller_sha):
         require(type(value) is str and SHA.fullmatch(value))
@@ -242,7 +246,7 @@ def job_identity(*, installation_id, repository_id, pr_number, head_sha, base_sh
         require(type(value) is str and DIGEST.fullmatch(value))
     require(type(engines) is dict and set(engines) == {"bug", "security"}
             and all(type(v) is str and 0 < len(v) <= 200 for v in engines.values()))
-    identity = {"schema_version": 2, "installation_id": installation_id,
+    identity = {"schema_version": 3, "app_id": app_id,
                 "repository_id": repository_id, "pr_number": pr_number,
                 "head_sha": head_sha, "base_sha": base_sha,
                 "merge_base_sha": merge_base_sha, "policy_digest": policy_digest,

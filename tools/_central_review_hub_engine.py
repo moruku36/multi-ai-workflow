@@ -235,8 +235,8 @@ class Hub:
     """The injected seams never replace production lanes with synthetic success."""
 
     def __init__(self, config, *, api, sources, lanes, preflight, now=None, deadline=None,
-                 policy=None, revision=None, installation_id=None):
-        self.installation_id = installation_id
+                 policy=None, revision=None, app_id=None):
+        self.app_id = app_id
         self.config = validate_config(config)
         self.limits = config["limits"]
         self.api, self.sources, self.lanes, self.preflight = api, sources, lanes, preflight
@@ -286,15 +286,14 @@ class Hub:
         """Digest of the canonical identity this run actually reviewed; None if not enrolled.
 
         Observed values only. The gate compares digests, so it never has to assume which
-        pull request, repository or installation an existing receipt was made for, and
-        the public receipt does not expose the installation ID.
+        pull request, repository or App an existing receipt was made for.
         """
-        if report["policy_digest"] is None or self.installation_id is None:
+        if report["policy_digest"] is None or self.app_id is None:
             return None
         repo = object_api(self.api, "GET", f"/repos/{repository}")
         require(repo.get("full_name") == repository)
         return job_identity(
-            installation_id=self.installation_id, repository_id=positive(repo.get("id")),
+            app_id=self.app_id, repository_id=positive(repo.get("id")),
             pr_number=number, head_sha=head, base_sha=base, merge_base_sha=report["base_sha"],
             policy_digest=report["policy_digest"], controller_sha=report["controller_sha"],
             engines=lane_engines(report["lanes"]),

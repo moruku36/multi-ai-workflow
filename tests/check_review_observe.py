@@ -74,7 +74,7 @@ class FakeGitHub:
 
 
 def run(api, policy=OFF, since=SINCE):
-    return observe.observe(api, CONFIG, policy, app_id=APP, installation_id=100, since=since)
+    return observe.observe(api, CONFIG, policy, app_id=APP, since=since)
 
 
 class ObserveCases(unittest.TestCase):
@@ -172,8 +172,7 @@ class EntryCases(unittest.TestCase):
 
     def test_provider_key_or_untrusted_ref_blocks_before_any_request(self):
         env = {"CENTRAL_REVIEW_OBSERVE": "true", "GITHUB_REPOSITORY": observe.HUB,
-               "GITHUB_REF": "refs/heads/main", "GH_TOKEN": "fixture", "APP_ID": "77",
-               "INSTALLATION_ID": "100"}
+               "GITHUB_REF": "refs/heads/main", "GH_TOKEN": "fixture", "APP_ID": "77"}
         with patch.object(observe, "GitHub") as network:
             for change in ({"MIMO_API_KEY": "key"}, {"OPENAI_API_KEY": "key"}, {"GITHUB_REF": "refs/heads/feature"},
                            {"GITHUB_REPOSITORY": "someone/fork"}):
@@ -183,8 +182,7 @@ class EntryCases(unittest.TestCase):
 
     def test_enabled_observe_prints_only_the_fixed_summary(self):
         env = {"CENTRAL_REVIEW_OBSERVE": "true", "GITHUB_REPOSITORY": observe.HUB,
-               "GITHUB_REF": "refs/heads/main", "GH_TOKEN": "fixture", "APP_ID": "77",
-               "INSTALLATION_ID": "100"}
+               "GITHUB_REF": "refs/heads/main", "GH_TOKEN": "fixture", "APP_ID": "77"}
         api = FakeGitHub([repository("one", 1)])
         with patch.object(observe, "GitHub", return_value=api):
             code, summary = self.main("observe", **env)
@@ -192,13 +190,13 @@ class EntryCases(unittest.TestCase):
         self.assertEqual(summary["inventory"]["total"], 1)
 
     def test_gate_mode_off_reads_and_writes_nothing(self):
-        result = observe.gate(FakeGitHub([]), CONFIG, OFF, app_id=APP, installation_id=100,
+        result = observe.gate(FakeGitHub([]), CONFIG, OFF, app_id=APP,
                               controller_sha="9" * 40, now=NOW)
         self.assertEqual(result["repositories"], 0)
         policy = {"schema_version": 1, "gate_mode": "shadow",
                   "repositories": [enrollment("gone", 9), enrollment("one", 1)]}
         api = FakeGitHub([repository("one", 1)])
-        result = observe.gate(api, CONFIG, policy, app_id=APP, installation_id=100,
+        result = observe.gate(api, CONFIG, policy, app_id=APP,
                               controller_sha="9" * 40, now=NOW)
         self.assertEqual((result["repositories"], result["failed_or_unknown"]), (1, 1))
 

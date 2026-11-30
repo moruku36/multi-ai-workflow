@@ -98,8 +98,8 @@ def review_facts(rows, *, app_id, base, head, now):
 def independence_facts(report, rule, builders):
     """Builder-relative independence; an undeclared builder never satisfies it.
 
-    Builders come from human-applied 'builder:<provider>@<head>' labels. They are a
-    declaration, not proof, so they only ever remove reviewers from the count.
+    Builders come from human-applied 'builder:<provider>@<head>' labels. They are a trusted
+    declaration, not proof; each named provider is removed from the independent count.
     """
     for lane in LANES:
         record = report["lanes"][lane]
@@ -177,7 +177,7 @@ def decide(states):
 
 
 def evaluate(*, pr, base, merge_base, rule, rules_digest, rows_by_name, receipts, app_id,
-             installation_id, controller_sha, now, shared_head=False,
+             controller_sha, now, shared_head=False,
              definitions_unchanged=False, base_pinned=frozenset(), retargeted=True):
     """Pure aggregate receipt for one current PR snapshot."""
     head = sha(pr["head"]["sha"])
@@ -211,7 +211,7 @@ def evaluate(*, pr, base, merge_base, rule, rules_digest, rows_by_name, receipts
             states.add(("error", "identity_incomplete"))
         else:
             _identity, identity_digest = job_identity(
-                installation_id=installation_id, repository_id=rule["repository_id"],
+                app_id=app_id, repository_id=rule["repository_id"],
                 pr_number=pr["number"], head_sha=head, base_sha=base,
                 merge_base_sha=merge_base, policy_digest=rules_digest,
                 controller_sha=report["controller_sha"], engines=engines,
@@ -356,12 +356,12 @@ def required_rows(api, full_name, required, head, repository_id, pr):
 
 
 def evaluate_current(api, pr, rule, rules_digest, *, limits, default_branch, app_id,
-                     installation_id, controller_sha, shared_head, now):
+                     controller_sha, shared_head, now):
     full_name, head = rule["full_name"], sha(pr["head"]["sha"])
     tip = branch_tip(api, full_name, default_branch)
     receipt = evaluate(
         pr=pr, base=tip, merge_base=merge_base_of(api, full_name, tip, head), rule=rule,
-        rules_digest=rules_digest, app_id=app_id, installation_id=installation_id,
+        rules_digest=rules_digest, app_id=app_id,
         controller_sha=controller_sha, now=now, shared_head=shared_head,
         receipts=checks(api, full_name, head, RECEIPT, limits["target_receipts"]),
         definitions_unchanged=(github_tree(api, full_name, tip)
@@ -386,7 +386,7 @@ def evaluate_current(api, pr, rule, rules_digest, *, limits, default_branch, app
 
 
 def run_repository(api, rule, policy, *, limits, pulls, default_branch, app_id,
-                   installation_id, controller_sha, now):
+                   controller_sha, now):
     """Evaluate and publish every same-repository PR of one enrolled repository."""
     full_name = rule["full_name"]
     rules_digest = policy_digest(policy, full_name)
@@ -409,7 +409,7 @@ def run_repository(api, rule, policy, *, limits, pulls, default_branch, app_id,
         try:
             receipt = evaluate_current(
                 api, pr, rule, rules_digest, limits=limits, default_branch=default_branch,
-                app_id=app_id, installation_id=installation_id, now=now,
+                app_id=app_id, now=now,
                 controller_sha=controller_sha, shared_head=heads.count(head) > 1)
         except Exception:
             # Unreadable evidence must replace an earlier decision while it can be written.

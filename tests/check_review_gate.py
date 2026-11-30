@@ -76,7 +76,7 @@ def bind(report, **changes):
     report["identity_digest"] = None
     if engines is not None and report["policy_digest"]:
         report["identity_digest"] = contracts.job_identity(**{**dict(
-            installation_id=100, repository_id=200, pr_number=7, head_sha=report["head_sha"],
+            app_id=APP, repository_id=200, pr_number=7, head_sha=report["head_sha"],
             base_sha=report["base_tip_sha"], merge_base_sha=report["base_sha"],
             policy_digest=report["policy_digest"], controller_sha=report["controller_sha"],
             engines=engines, source_manifest_digest=report["source_manifest_digest"]), **changes})[1]
@@ -116,7 +116,7 @@ def evaluate(rules=None, receipts=None, ci=None, pr=None, merge_base=BASE, base=
         rules_digest=contracts.policy_digest(rules, REPO),
         rows_by_name={"unit tests": [ci_row()] if ci is None else ci},
         receipts=[receipt_row(receipt(rules))] if receipts is None else receipts,
-        app_id=APP, installation_id=100, controller_sha=CONTROLLER, now=NOW,
+        app_id=APP, controller_sha=CONTROLLER, now=NOW,
         **{"definitions_unchanged": True, "base_pinned": {PATH}, "retargeted": False, **changes})
 
 
@@ -263,7 +263,7 @@ class DecisionCases(unittest.TestCase):
                        "receipt_conclusion_mismatch")
 
     def test_receipt_proves_only_the_identity_its_producer_recorded(self):
-        for change in ({"pr_number": 8}, {"installation_id": 101}, {"repository_id": 201}):
+        for change in ({"pr_number": 8}, {"app_id": APP + 1}, {"repository_id": 201}):
             self.check(evaluate(receipts=[receipt_row(bind(receipt(), **change))]), "stale",
                        "identity_mismatch")
         # An older receipt for the same base and head never transfers to a later PR.
@@ -413,13 +413,13 @@ class ContractCases(unittest.TestCase):
             self.assertFalse(pinned(PINNED, branch))
 
     def test_identity_and_manifest_are_deterministic_and_sensitive(self):
-        values = dict(installation_id=1, repository_id=2, pr_number=3, head_sha=HEAD,
+        values = dict(app_id=1, repository_id=2, pr_number=3, head_sha=HEAD,
                       base_sha=BASE, merge_base_sha=BASE, policy_digest="sha256:" + "1" * 64,
                       controller_sha=CONTROLLER, engines={"bug": "a", "security": "b"},
                       source_manifest_digest="sha256:" + "2" * 64)
         first = contracts.job_identity(**values)[1]
         self.assertEqual(first, contracts.job_identity(**values)[1])
-        for key, value in (("pr_number", 4), ("head_sha", "c" * 40), ("base_sha", "c" * 40),
+        for key, value in (("app_id", 9), ("repository_id", 9), ("pr_number", 4), ("head_sha", "c" * 40), ("base_sha", "c" * 40),
                            ("merge_base_sha", "c" * 40), ("controller_sha", "c" * 40),
                            ("engines", {"bug": "a", "security": "c"})):
             self.assertNotEqual(first, contracts.job_identity(**{**values, key: value})[1])
@@ -507,7 +507,7 @@ class PublicationCases(unittest.TestCase):
         return gate.run_repository(
             api, rules["repositories"][0], rules, limits=LIMITS,
             pulls=deepcopy(api.pulls if pulls is None else pulls), default_branch="main",
-            app_id=APP, installation_id=100, controller_sha=CONTROLLER, now=NOW)
+            app_id=APP, controller_sha=CONTROLLER, now=NOW)
 
     def actions(self, change):
         """(state, reasons) with the required CI produced by GitHub Actions."""

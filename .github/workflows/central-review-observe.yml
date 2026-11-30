@@ -37,7 +37,6 @@ jobs:
       - name: Build coverage and protection ledger
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          INSTALLATION_ID: ${{ steps.app-token.outputs.installation-id }}
           APP_ID: ${{ vars.APP_ID }}
           CENTRAL_REVIEW_OBSERVE: ${{ vars.CENTRAL_REVIEW_OBSERVE }}
           CENTRAL_REVIEW_SINCE: ${{ vars.CENTRAL_REVIEW_SINCE }}
@@ -69,7 +68,6 @@ jobs:
       - name: Publish shadow aggregate gates
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          INSTALLATION_ID: ${{ steps.app-token.outputs.installation-id }}
           APP_ID: ${{ vars.APP_ID }}
           CENTRAL_REVIEW_GATE: ${{ vars.CENTRAL_REVIEW_GATE }}
         run: python3 -B tools/central_review_observe.py gate

@@ -48,8 +48,8 @@ from _central_review_hub_support import (  # noqa: E402,F401 (re-exported API)
 from review_contracts import load_policy  # noqa: E402
 
 
-def installation_id(environ):
-    value = environ.get("INSTALLATION_ID", "")
+def app_id(environ):
+    value = environ.get("APP_ID", "")
     return int(value) if re.fullmatch(r"[1-9][0-9]{0,15}", value) else None
 
 
@@ -122,7 +122,7 @@ def main():
                                   attempt_cap, attempt_deadline),
                               preflight=lambda: preflight(auto), deadline=deadline,
                               policy=policy, revision=revision,
-                              installation_id=installation_id(os.environ))
+                              app_id=app_id(os.environ))
                     summary = hub.run_one_shot(envelope) if one_shot else hub.run()
     except Exception:
         summary["failed_or_unknown"] = 1
