@@ -1,0 +1,17 @@
+name: Dual review PR signal
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: ${{ github.event.pull_request.head.repo.id == github.event.repository.id && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Signal only (no checkout, cache, artifact or credentials)
+        run: echo 'Pull request is ready for source review.'

@@ -31,6 +31,7 @@ import review_admission
 from review_lane_worker import supervise
 import review_providers
 import review_response
+import review_trigger
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_SOURCE = 65536  # Compatibility name; no caller may raise this via PR input.
@@ -583,10 +584,18 @@ def publish():
         raise ValueError('review incomplete')
 
 
-def main():
+def current_signal():
+    review_admission.require_first_attempt(os.environ)
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
-    pr = event['pull_request']
-    repository = os.environ['GITHUB_REPOSITORY']
+    return review_trigger.resolve(api, event, os.environ['GITHUB_REPOSITORY'],
+                                  os.environ['GITHUB_EVENT_NAME'])
+
+
+def main():
+    run_review(current_signal(), os.environ['GITHUB_REPOSITORY'])
+
+
+def run_review(pr, repository):
     if (not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository)
             or pr['base']['repo']['full_name'] != repository or pr['base']['ref'] != 'main'):
         raise ValueError('unsupported repository or base')
@@ -670,7 +679,14 @@ def main():
 
 if __name__ == '__main__':
     try:
-        publish() if sys.argv[1:] == ['publish'] else main()
+        if sys.argv[1:] == ['publish']:
+            publish()
+        elif sys.argv[1:] == ['verify-signal']:
+            current_signal()
+        elif not sys.argv[1:]:
+            main()
+        else:
+            raise ValueError('unknown entry point')
     except Exception:
         print('Review blocked or outcome unknown. Inspect receipt/check; do not blindly rerun.')
         raise SystemExit(1)

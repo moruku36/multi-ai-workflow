@@ -195,7 +195,7 @@ class OpenAIGuidanceCases(unittest.TestCase):
             with offline() as h, patch.dict(auto.os.environ):
                 del auto.os.environ[missing]
                 with self.assertRaises(ValueError):
-                    auto.main()
+                    auto.run_review(h.event['pull_request'], 'example/repo')
                 for seam in (h.git, h.reserve, h.api, h.alibaba, h.cloudflare):
                     seam.assert_not_called()
                 self.assertEqual(json.loads(h.receipt.read_bytes())["status"],

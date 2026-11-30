@@ -59,7 +59,7 @@ def call(name):
 class Admission(unittest.TestCase):
     def stopped(self, h, status):
         with self.assertRaises(ValueError):
-            auto.main()
+            auto.run_review(h.event['pull_request'], 'example/repo')
         h.alibaba.assert_not_called()
         h.cloudflare.assert_not_called()
         self.assertEqual(json.loads(h.receipt.read_bytes())["status"], status)
@@ -115,7 +115,7 @@ class Admission(unittest.TestCase):
                 ready(h)
                 h.live[:] = [h.pr] * keep + [moved(h.pr)]
                 with self.assertRaises(ValueError):
-                    auto.main()
+                    auto.run_review(h.event['pull_request'], 'example/repo')
                 saved = json.loads(h.receipt.read_bytes())
                 self.assertEqual(saved["status"], "STALE")
                 self.assertEqual((saved["lanes"]["alibaba"]["status"],
@@ -189,7 +189,7 @@ class Admission(unittest.TestCase):
                 ready(h)
                 h.now = datetime(2026, 11, 30, 23, minute, second, tzinfo=timezone.utc)
                 if allowed:
-                    auto.main()
+                    auto.run_review(h.event['pull_request'], 'example/repo')
                     self.assertEqual(h.ledger[0]["name"], "dual-review-budget-2026-11-30")
                 else:
                     self.stopped(h, "PREFLIGHT_REJECTED")
@@ -204,7 +204,7 @@ class Admission(unittest.TestCase):
                 return {"findings": [], "unresolved": []}
             h.alibaba.side_effect = slow
             with self.assertRaises(ValueError):
-                auto.main()
+                auto.run_review(h.event['pull_request'], 'example/repo')
             h.cloudflare.assert_not_called()
             lanes = json.loads(h.receipt.read_bytes())["lanes"]
             self.assertEqual(lanes["cloudflare"]["status"], "NOT_STARTED")
@@ -213,7 +213,7 @@ class Admission(unittest.TestCase):
         with offline() as h:
             ready(h)
             auto.publish()  # Nothing reserved yet.
-            auto.main()
+            auto.run_review(h.event['pull_request'], 'example/repo')
             self.assertEqual(h.patched, [])
             self.assertEqual(json.loads(h.receipt.read_bytes())["status"],
                              "BOTH_RECORDED_NOT_ACCEPTED")
@@ -224,7 +224,7 @@ class Admission(unittest.TestCase):
         for change in ("closed", "retargeted", "tip", "unreadable"):
             with offline() as h:
                 ready(h)
-                auto.main()
+                auto.run_review(h.event['pull_request'], 'example/repo')
                 h.live[:] = [{"closed": {**h.pr, "state": "closed"}, "unreadable": None,
                               "retargeted": {**h.pr, "base": {**h.pr["base"], "ref": "dev"}}
                               }.get(change, h.pr)]
@@ -246,7 +246,7 @@ class Admission(unittest.TestCase):
                 real(path, value)
             with patch.object(auto, "save", save):
                 with self.assertRaises(OSError):
-                    auto.main()
+                    auto.run_review(h.event['pull_request'], 'example/repo')
             at = [name for name, _status in order].index("dual-review-publish.json")
             self.assertEqual(order[at - 1], ("receipt.json", "BOTH_RECORDED_NOT_ACCEPTED"))
             auto.publish()
@@ -271,7 +271,7 @@ class Admission(unittest.TestCase):
                           if line.strip().startswith("ref:")], ["ref: ${{ github.workflow_sha }}"])
         self.assertEqual(text.count("actions/checkout@"), 1)
         self.assertNotIn("pull_request.base.sha", text)
-        self.assertIn("head.sha }}-${{ github.run_attempt }}\n", text)
+        self.assertIn("head_sha }}-${{ github.run_attempt }}\n", text)
         upload, publish = text.index("id: receipt"), text.index("automatic_dual_review.py publish")
         self.assertLess(upload, publish)
         self.assertIn("if: always() && steps.receipt.outcome == 'success'", text[upload:publish])
@@ -304,7 +304,7 @@ class Admission(unittest.TestCase):
                 ready(h)
                 h.live[:] = [h.pr] * 3 + [change(h.pr)]
                 with self.assertRaises(ValueError):
-                    auto.main()
+                    auto.run_review(h.event['pull_request'], 'example/repo')
                 h.cloudflare.assert_called_once()
                 self.assertEqual(json.loads(h.receipt.read_bytes())["status"], "STALE")
                 self.assertEqual(json.loads(h.outcome.read_bytes())["conclusion"], "failure")
@@ -419,7 +419,7 @@ class Admission(unittest.TestCase):
         with offline() as h:
             ready(h)
             start = time.monotonic()
-            auto.main()
+            auto.run_review(h.event['pull_request'], 'example/repo')
             for lane, seconds in auto.LANE_SECONDS.items():
                 self.assertTrue(seconds <= h.ends[lane] - start < seconds + 30)
                 deadline = getattr(h, lane).call_args.kwargs["attempt_deadline"]
@@ -429,8 +429,12 @@ class Admission(unittest.TestCase):
         self.assertIn("timeout-minutes: 10\n", text)
         self.assertLess(sum(auto.LANE_SECONDS.values()), 10 * 60 - 120)
         self.assertGreater(admission.DAY_MARGIN, timedelta(minutes=10))
-        self.assertIn("if: ${{ github.event.pull_request.head.repo.id"
-                      " == github.event.repository.id }}", text)
+        self.assertIn("github.event.workflow_run.head_repository.id"
+                      " == github.event.repository.id", text)
+        self.assertIn("workflow_run:", text)
+        self.assertNotIn("pull_request_target:", text)
+        self.assertLess(text.index("automatic_dual_review.py verify-signal"),
+                        text.index("secrets.MIMO_API_KEY"))
 
 
 class DeadlineCases(unittest.TestCase):
@@ -583,7 +587,7 @@ class WorkerCases(unittest.TestCase):
             with patch.object(auto, "supervise", worker.supervise), \
                     patch.dict(auto.LANE_SECONDS, {"alibaba": 1}):
                 with self.assertRaises(ValueError):
-                    auto.main()
+                    auto.run_review(h.event['pull_request'], 'example/repo')
             lanes = json.loads(h.receipt.read_bytes())["lanes"]
             self.assertEqual((lanes["alibaba"]["status"], lanes["cloudflare"]["status"]),
                              ("FAILED_OR_UNKNOWN", "completed"))

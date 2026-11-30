@@ -18,8 +18,9 @@ turn failed reviews into successful evidence or activate the
 
 ## What runs
 
-When activated, every PR opened, updated, reopened or marked ready against main
-triggers two source-only lanes:
+When activated, opening, updating, reopening, or marking a same-repository PR ready against main runs a signal with no checkout, credentials, artifacts or cache. Its successful first attempt queues the trusted default-branch reviewer via `workflow_run`. The reviewer re-reads the PR from GitHub; an absent, ambiguous, stale, draft or fork association stops before provider calls. The existing review cap, deduplication and GitHub Check are unchanged. This trigger migration requires a hosted test after merge; an offline test cannot establish GitHub delivery behavior.
+
+Historical lane description (see the provider update above):
 
 1. Pinned Alibaba OpenCodeReview v1.13.7, using MiMo mimo-v2.6-pro through the
    existing bounded relay, with only task_done/code_comment tools enabled.
