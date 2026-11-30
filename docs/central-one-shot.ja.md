@@ -45,7 +45,7 @@ controller_revisionは固定system Git・制限環境でcleanな実HEADから独
 
 ## 2. trustedな直列launcherと共通処理
 
-本番入口は固定hubのmain上の.github/workflows/central-review-hub.ymlだけです。既存workflow全体のconcurrency group central-review-hub／cancel-in-progress=falseを維持し、同じjobのworkflow_dispatch input one_shot_envelopeで対象1件を受け取ります。別launcher・別lock・ローカル有料command・定期enabled書換え・新schedulerは作りません。定期フラグの既定無効は維持します。
+本番入口は固定hubのmain上の.github/workflows/central-review-hub.ymlだけです。既存workflow全体のconcurrency group central-review-hub／cancel-in-progress=falseを維持し、同じjobのworkflow_dispatch input one_shot=trueとone_shot_envelopeで対象1件を受け取ります。runnerはstepの環境変数と展開後のjob条件をログへ出すため、launcherはenvelopeをevent fileからだけ読みます。dispatchの入力自体は、runを閲覧できる人に見える可能性があります。別launcher・別lock・ローカル有料command・定期enabled書換え・新schedulerは作りません。定期フラグの既定無効は維持します。
 
 tools/central_one_shot_provenance.pyはGitHubのTLS経由JWKS証明書とOpenSSLでOIDC JWTのRS256署名を検証し、issuer／audience／repo・owner／main ref／workflow path／source・workflow revision／hosted runner／event／run claimを照合します。単発audienceはenvelopeそのもののSHA256を含み、定期は別audienceです。単発run_attempt=1必須で旧job再実行を承認経路にしません。環境変数はrunner capabilityの所在と認証済みclaimとの比較にしか使わず、GITHUB_ACTIONS=trueだけでは許可しません。
 

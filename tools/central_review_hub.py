@@ -47,6 +47,28 @@ from _central_review_hub_support import (  # noqa: E402,F401 (re-exported API)
 from review_contracts import load_policy  # noqa: E402
 
 
+def one_shot_text(environ):
+    """The signed envelope from GitHub's event file, or "" for anything else.
+
+    The runner prints a step's environment and a job condition's expanded inputs, so
+    the envelope must appear in neither. Only an explicit one_shot dispatch is read.
+    """
+    if environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+        return ""
+    with open(environ["GITHUB_EVENT_PATH"], "rb") as stream:
+        raw = stream.read(262145)
+    require(len(raw) <= 262144)
+    inputs = strict_json(raw).get("inputs")
+    if not isinstance(inputs, dict):
+        return ""
+    flag = inputs.get("one_shot")
+    if flag is not True and flag != "true":
+        return ""
+    text = inputs.get("one_shot_envelope")
+    require(isinstance(text, str) and text)
+    return text
+
+
 def main():
     summary = {"status": "BLOCKED_OR_UNKNOWN", "reservations": 0,
                "completed": 0, "failed_or_unknown": 0}
@@ -56,7 +78,7 @@ def main():
     # reach the hub console, including a background HTTPServer traceback.
     try:
         with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
-            envelope_text = os.environ.get("CENTRAL_ONE_SHOT_ENVELOPE", "")
+            envelope_text = one_shot_text(os.environ)
             one_shot = bool(envelope_text)
             if not one_shot and os.environ.get("CENTRAL_REVIEW_ENABLED") != "true":
                 summary["status"] = "DISABLED"  # No config/key/import/API work.

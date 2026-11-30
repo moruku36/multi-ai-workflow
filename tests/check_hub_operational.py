@@ -43,6 +43,70 @@ def claims(instant):
             "iat": instant - 1, "nbf": instant - 1, "exp": instant + 300}
 
 
+class OneShotInputCases(unittest.TestCase):
+    """The signed envelope comes from the event file and reaches no logged place."""
+
+    def text(self, event, name="workflow_dispatch"):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "event.json"
+            path.write_bytes(event if isinstance(event, bytes) else json.dumps(event).encode())
+            return hub.one_shot_text({"GITHUB_EVENT_NAME": name, "GITHUB_EVENT_PATH": str(path)})
+
+    def test_only_an_explicit_one_shot_dispatch_supplies_the_envelope(self):
+        inputs = {"one_shot": "true", "one_shot_envelope": "signed"}
+        for flag in ("true", True):
+            self.assertEqual(self.text({"inputs": {**inputs, "one_shot": flag}}), "signed")
+        for flag in ("false", False, "", None, "True", 1, 1.0, "yes", ["true"]):
+            self.assertEqual(self.text({"inputs": {**inputs, "one_shot": flag}}), "")
+        for event in ({}, {"inputs": None}, {"inputs": []}, {"inputs": {}}):
+            self.assertEqual(self.text(event), "")
+        for name in ("schedule", "push", "", "workflow_run"):
+            self.assertEqual(self.text({"inputs": inputs}, name), "")
+
+    def test_requested_one_shot_without_a_usable_envelope_stops(self):
+        for value in ("", None, 5, ["signed"], {}):
+            with self.assertRaises(hub.Blocked):
+                self.text({"inputs": {"one_shot": True, "one_shot_envelope": value}})
+        valid = json.dumps({"inputs": {"one_shot": True, "one_shot_envelope": "signed"}}).encode()
+        self.assertEqual(self.text(valid.ljust(262144)), "signed")
+        for raw in (b"", b"not json", b'{"inputs":{},"inputs":{}}', valid.ljust(262145), b"[]"):
+            with self.assertRaises(Exception):
+                self.text(raw)
+
+    def test_environment_never_supplies_the_envelope(self):
+        with patch.dict(hub.os.environ, {"CENTRAL_ONE_SHOT_ENVELOPE": "signed",
+                                         "GITHUB_EVENT_NAME": "schedule"}, clear=True), \
+                patch.object(hub, "load_config", side_effect=AssertionError("config")), \
+                patch("builtins.print") as printed:
+            self.assertEqual(hub.main(), 0)
+        self.assertEqual(json.loads(printed.call_args.args[0])["status"], "DISABLED")
+
+    def test_main_uses_exactly_the_dispatched_envelope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "event.json"
+            path.write_text(json.dumps({"inputs": {"one_shot": "true",
+                                                   "one_shot_envelope": "signed"}}))
+            with patch.dict(hub.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch",
+                                             "GITHUB_EVENT_PATH": str(path)}, clear=True), \
+                    patch.object(hub, "load_config", return_value={"enabled": False, "limits": {
+                        "run_timeout_seconds": 1}}), \
+                    patch.object(hub, "load_policy", return_value=None), \
+                    patch.object(hub, "GitHub"), patch.object(hub, "Hub") as made, \
+                    patch("builtins.print"):
+                made.return_value.run_one_shot.return_value = {"status": "COMPLETE"}
+                self.assertEqual(hub.main(), 0)
+        made.return_value.run_one_shot.assert_called_once_with(b"signed")
+        made.return_value.run.assert_not_called()
+
+    def test_workflow_never_expands_the_envelope(self):
+        text = (Path(__file__).resolve().parents[1]
+                / ".github/workflows/central-review-hub.yml").read_text(encoding="utf-8")
+        self.assertNotIn("inputs.one_shot_envelope", text)
+        self.assertNotIn("CENTRAL_ONE_SHOT_ENVELOPE", text)
+        self.assertIn("(github.event_name == 'workflow_dispatch' && inputs.one_shot))", text)
+        self.assertNotIn("toJSON(", text)
+
+
 class ProvenanceCases(unittest.TestCase):
     def test_jwk_without_certificate_encodes_the_exact_public_key(self):
         pem = provenance.public_key_pem(JWK)

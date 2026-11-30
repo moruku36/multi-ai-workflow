@@ -79,7 +79,9 @@ a signature for a feature-branch SHA or a former main is not transferable.
 The sole production integration is .github/workflows/central-review-hub.yml on
 the fixed hub repository/main. Its existing workflow-wide concurrency group is
 central-review-hub with cancel-in-progress=false. One-shot is an optional
-workflow_dispatch input named one_shot_envelope in the SAME job, not a second
+workflow_dispatch input pair in the SAME job: one_shot=true plus one_shot_envelope. The launcher
+reads the envelope from the event file only, because the runner logs step environments and expanded
+job conditions. Dispatch inputs may still be visible to people with access to the run. It is not a second
 launcher, separate lock, local paid command, enabled-flag override or scheduler.
 Recurring activation flags retain their disabled defaults.
 

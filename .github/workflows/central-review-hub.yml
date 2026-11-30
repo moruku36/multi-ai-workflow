@@ -5,6 +5,11 @@ on:
     - cron: '7,37 * * * *'
   workflow_dispatch:
     inputs:
+      one_shot:
+        description: 'Run exactly the signed one-target envelope below; no recurring activation'
+        required: false
+        default: false
+        type: boolean
       one_shot_envelope:
         description: 'Optional canonical signed one-target envelope; no recurring activation'
         required: false
@@ -20,7 +25,7 @@ concurrency:
 
 jobs:
   review:
-    if: ${{ github.repository == 'moruku36/multi-ai-workflow' && github.ref == 'refs/heads/main' && (vars.CENTRAL_REVIEW_ENABLED == 'true' || (github.event_name == 'workflow_dispatch' && inputs.one_shot_envelope != '')) }}
+    if: ${{ github.repository == 'moruku36/multi-ai-workflow' && github.ref == 'refs/heads/main' && (vars.CENTRAL_REVIEW_ENABLED == 'true' || (github.event_name == 'workflow_dispatch' && inputs.one_shot)) }}
     permissions:
       contents: read
       id-token: write
@@ -61,5 +66,5 @@ jobs:
           OCR_BINARY: ${{ runner.temp }}/opencodereview
           CENTRAL_REVIEW_ENABLED: ${{ vars.CENTRAL_REVIEW_ENABLED }}
           CENTRAL_REVIEW_SINCE: ${{ vars.CENTRAL_REVIEW_SINCE }}
-          CENTRAL_ONE_SHOT_ENVELOPE: ${{ inputs.one_shot_envelope }}
+          # The signed envelope is read from the event file: step environments are logged.
         run: python3 -B tools/central_review_hub.py

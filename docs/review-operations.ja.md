@@ -107,8 +107,8 @@ PRのhead）。以下は未修正で、hubとgateはoffのままとします。
   残り得る。このCheckをmergeの必須条件にしない。
 - **GATE-3（important）：** 結論が`failure`のCheckでもreceiptを受理し得る。またidentityを、生成側が書いた値と
   照合せず、現在のPRから計算している。
-- **HUB-1（important）：** 署名済みone-shot envelopeをstepの環境変数で渡しており、runnerがログへ出す。
-  手順3より前に修正する。
+- **HUB-1（important、sourceで修正済み）：** 署名済みone-shot envelopeをstepの環境変数で渡しており、runnerがログへ
+  出していた。event fileから読み、jobの条件には別のflagを使うよう変更した。
 
 ## 4. 有効化の順序（所有者の操作）
 
