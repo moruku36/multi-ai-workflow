@@ -12,8 +12,8 @@
 ## 現在あるもの / 次に作るもの
 
 2026-12-06、中央ハブの読み取り専用の台帳調査が実際に完了し、対象条件を満たす公開リポジトリ77件を確認しました。
-署名付き試運転と有料の定期チェックは未実施です。下の構成図は2026-11-30時点の記録です。
-[調査結果](https://github.com/moruku36/multi-ai-workflow/actions/runs/47599536516)・[展開手順](docs/review-operations.ja.md)
+署名付き試運転では[外部PR](https://github.com/moruku36/japanese-stock-data-app/pull/8)を1件予約し、providerへの4試行で両レビューが完了しました。下の構成図は2026-11-30時点の記録です。
+[調査結果](https://github.com/moruku36/multi-ai-workflow/actions/runs/47599536516)・[試運転](https://github.com/moruku36/multi-ai-workflow/actions/runs/47600177647)・[展開手順](docs/review-operations.ja.md)
 
 | 項目 | 現source・証拠 | 次の段階 |
 |---|---|---|

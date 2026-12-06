@@ -14,7 +14,9 @@ The 2026-12-06 rollout configuration enrolls `japanese-stock-data-app` for the
 advisory gate. Its CI job is `lint-and-test` in `.github/workflows/ci.yml`.
 The paid hub discovers eligible public repositories through the App installation.
 Recurring discovery requires a PR opened after activation, addressing HUB-R5
-below. The rollout still needs a live signed pilot before recurring activation.
+below. The signed pilot completed both lanes on the target PR with one reservation
+and four provider attempts. Its temporary key is retired. Recurring review requires
+an explicit runtime switch and a new UTC cutoff. [Pilot receipt](https://github.com/moruku36/japanese-stock-data-app/runs/145926398016)
 
 Observed on 2026-11-30 through read-only GitHub API calls.
 
