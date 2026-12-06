@@ -1,5 +1,21 @@
 {
   "schema_version": 1,
-  "gate_mode": "off",
-  "repositories": []
+  "gate_mode": "shadow",
+  "repositories": [
+    {
+      "full_name": "moruku36/japanese-stock-data-app",
+      "repository_id": 1028149087,
+      "minimum_reviewer_providers": 2,
+      "minimum_independent_reviewers": 1,
+      "required_checks": [
+        {
+          "name": "lint-and-test",
+          "app_id": 15368,
+          "workflow_path": ".github/workflows/ci.yml",
+          "commit_attestation": false
+        }
+      ],
+      "accepted_controller_revisions": []
+    }
+  ]
 }
