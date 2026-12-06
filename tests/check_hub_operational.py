@@ -207,7 +207,7 @@ class HubLivenessCases(unittest.TestCase):
         self.assertIs(hub.GitHub, engine.GitHub)
         self.assertFalse(hub.load_config()["enabled"])
         self.assertFalse(hub.load_config()["paid_execution_authorized"])
-        self.assertEqual(hub.load_policy()["gate_mode"], "off")
+        self.assertEqual(hub.load_policy()["gate_mode"], "shadow")
 
     def test_pull_request_behind_its_base_does_not_block_the_others(self):
         h = Harness(self)

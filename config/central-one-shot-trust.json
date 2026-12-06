@@ -1,4 +1,11 @@
 {
   "schema_version": 1,
-  "keys": []
+  "keys": [
+    {
+      "issuer": "owner-pilot",
+      "key_id": "pilot-20261206",
+      "algorithm": "Ed25519",
+      "public_key": "yYtRbH3S/HI886Gug3QH/x7IqkWmWX3wIU/T5366dYo="
+    }
+  ]
 }
