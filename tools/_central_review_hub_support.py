@@ -234,7 +234,9 @@ def discover(api, limits, since):
             continue
         repository, default = eligible
         for pr in open_pulls(api, repository, limits):
-            if eligible_pr(pr, repository, default, since):
+            # A comment can advance updated_at on a pre-activation PR.
+            # Recurring discovery starts with PRs opened after the cutoff.
+            if eligible_pr(pr, repository, default, since) and utc(pr["created_at"]) > since:
                 candidates.append((utc(pr["updated_at"]), repository, pr["number"],
                                    pr["base"]["sha"], pr["head"]["sha"]))
     # Finish ALL bounded discovery before any reservation or paid lane.

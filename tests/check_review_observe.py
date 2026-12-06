@@ -30,7 +30,7 @@ def repository(name, identity, **changes):
 def pull(number, name, **changes):
     full = OWNER + "/" + name
     return {"number": number, "state": "open", "draft": False,
-            "updated_at": "2030-01-02T01:00:00Z",
+            "created_at": "2030-01-02T01:00:00Z", "updated_at": "2030-01-02T01:00:00Z",
             "base": {"sha": "a" * 40, "ref": "main", "repo": {"full_name": full}},
             "head": {"sha": "b" * 40, "repo": {"full_name": full, "fork": False}}, **changes}
 
@@ -101,12 +101,12 @@ class ObserveCases(unittest.TestCase):
         deleted = pull(5, "open")
         deleted["head"]["repo"] = None
         rows = [pull(1, "open"), pull(2, "open", draft=True), fork, release, deleted,
-                pull(6, "open", updated_at=SINCE)]
+                pull(6, "open", updated_at=SINCE), pull(7, "open", created_at=SINCE)]
         api = FakeGitHub([repository("open", 1)], {OWNER + "/open": rows})
         self.assertEqual(run(api)["pull_requests"]["by_reason"], {
-            "before_cutoff": 1, "draft": 1, "eligible": 1, "fork_head": 1,
+            "before_cutoff": 2, "draft": 1, "eligible": 1, "fork_head": 1,
             "head_repository_missing": 1, "non_default_base": 1})
-        self.assertEqual(run(api, since=None)["pull_requests"]["by_reason"]["cutoff_unset"], 2)
+        self.assertEqual(run(api, since=None)["pull_requests"]["by_reason"]["cutoff_unset"], 3)
 
     def test_unreadable_repository_is_incomplete_not_protected(self):
         repos = [repository("one", 1), repository("two", 2)]

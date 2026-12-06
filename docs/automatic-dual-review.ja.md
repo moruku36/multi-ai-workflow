@@ -17,7 +17,7 @@
 [#50](https://github.com/moruku36/multi-ai-workflow/pull/50)のレビューは
 `INCOMPLETE`、両laneとも`FAILED_OR_UNKNOWN`でした。
 これらのPRをマージしても、失敗が成功の根拠に変わるわけではありません。
-[中央レビューhub](central-review-hub.ja.md)の両configゲートもfalseのままです。
+[中央レビューhub](central-review-hub.ja.md)の両configゲートは2026-11-12時点でfalseでした。定期実行の導入で両方を有効にしました。運用時は新しいUTC開始時刻を設定してから `CENTRAL_REVIEW_ENABLED` を有効にします。[運用手順](review-operations.ja.md)
 
 ## 動作
 
@@ -128,6 +128,6 @@ allowlist環境だけを渡します。モデルからのファイル探索ツ�
 正確な原因・HTTP実数・実課金額は分かりません。費用ゼロと推測したり、予約済みの組を
 再送したりしないでください。既存Alibaba adapterのMarkdown未対応もmain上では未解消です。
 
-次は失敗receiptを保全し、実際の失敗原因を診断して、修正のレビュー・検証と現在revisionの
-限定的な受入を行います。中央の定期実行は、別の方針確認と実連携受入を満たすまで
-無効のままにします。
+2026-11-12時点の計画では、失敗receiptを保全し、実際の失敗原因を診断して、修正のレビュー・検証と現在revisionの
+限定的な受入を行う予定でした。中央の定期実行は、別の方針確認と実連携受入を満たすまで
+無効にする方針でした。

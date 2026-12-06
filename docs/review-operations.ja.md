@@ -10,6 +10,13 @@
 
 ## 1. P0照合：source／live／証拠
 
+2026-12-06の展開設定では、参考表示用gateに `japanese-stock-data-app` を登録し、
+`.github/workflows/ci.yml` の `lint-and-test` を照合対象にしました。
+有料の中央ハブはAppをインストールした公開リポジトリから対象を探索します。
+下記のHUB-R5への対応として、定期探索は有効化後に作成されたPRに限ります。
+署名付き試運転は対象PRで1予約・4試行で両系統が完了し、試運転用の鍵は廃止しました。
+定期レビューは実行時スイッチと新しいUTC cutoffで有効化します。[試運転の受領書](https://github.com/moruku36/japanese-stock-data-app/runs/145926398016)
+
 読取り専用のGitHub APIで2026-11-30に観測しました。
 
 | 項目 | 観測 | 対応 |

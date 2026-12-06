@@ -205,9 +205,17 @@ class HubLivenessCases(unittest.TestCase):
     def test_shipping_launcher_runs_the_qualified_engine(self):
         self.assertIs(hub.Hub, engine.Hub)
         self.assertIs(hub.GitHub, engine.GitHub)
-        self.assertFalse(hub.load_config()["enabled"])
-        self.assertFalse(hub.load_config()["paid_execution_authorized"])
-        self.assertEqual(hub.load_policy()["gate_mode"], "shadow")
+        config = hub.load_config()
+        self.assertLessEqual(config["limits"]["reservations_per_utc_day"], 6)
+        self.assertIn(hub.load_policy()["gate_mode"], ("off", "shadow"))
+
+    def test_recurring_discovery_ignores_activity_on_pre_activation_pr(self):
+        h = Harness(self)
+        h.memory.pulls[TARGET] = [pull(1, "1" * 40, created_at=ENV["CENTRAL_REVIEW_SINCE"]), pull(2)]
+        result = h.controller().run(ENV)
+        self.assertEqual(result["completed"], 1)
+        self.assertEqual(result["reservations"], 1)
+        h.sources.assert_called_once_with(TARGET, BASE, HEAD)
 
     def test_pull_request_behind_its_base_does_not_block_the_others(self):
         h = Harness(self)

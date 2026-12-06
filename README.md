@@ -12,7 +12,11 @@ Practical architecture, source-only PR review tools and configuration templates 
 
 ## What exists / what is next
 
-| Area | Current source and evidence | Next step |
+On 2026-12-06 the central inventory completed a live read-only scan and found 77 eligible public repositories.
+The signed pilot completed both review lanes on [an external PR](https://github.com/moruku36/japanese-stock-data-app/pull/8), with one reservation and four provider attempts. The diagrams below describe the 2026-11-30 snapshot.
+See the [scan](https://github.com/moruku36/multi-ai-workflow/actions/runs/47599536516), [pilot run](https://github.com/moruku36/multi-ai-workflow/actions/runs/47600177647) and [rollout procedure](docs/review-operations.md).
+
+| Area | Source and evidence on 2026-11-30 | Next step at that date |
 |---|---|---|
 | PR review | The bug lane (Alibaba OpenCodeReview) uses Xiaomi `mimo-v2.6-pro`; from the 2026-11-30 source the security lane (Cloudflare-guided) uses OpenAI `gpt-6.1-terra`. On 2026-11-30 (as of #88) all seven reservations, on #78, #79, #80, #83 and #88, completed both lanes, each with findings or gaps for a human. That shows the wiring works on real PRs; review quality is not accepted. | Measure review quality. PRs that delete or move files can fail after being paid for. At least one reviewer provider must differ from the builder. |
 | Central hub | Polling controller, reservations, signed one-target, unpaid coverage/protection ledger and shadow aggregate gate source exist. Checked-in recurring config gates are false; runtime variables are unset (2026-11-30). Fixes to the gate and hub from independent reviews are in source (#85, #86), with a [known limitation](docs/review-operations.md#findings-from-the-post-merge-review). | Accept on real workflows [in order](docs/review-operations.md#4-activation-order-owner-actions). Webhook ingress is not implemented. |

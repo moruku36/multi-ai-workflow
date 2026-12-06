@@ -38,7 +38,7 @@ def repository(name=TARGET, identity=1, **changes):
 
 def pull(number=1, head=HEAD, updated=UPDATED, **changes):
     return {"id": 1000 + number, "number": number, "state": "open",
-            "draft": False, "updated_at": updated,
+            "draft": False, "created_at": updated, "updated_at": updated,
             "base": {"sha": BASE, "ref": "trunk", "repo": repository()},
             "head": {"sha": head, "ref": "feature", "repo": repository()},
             **changes}
@@ -151,7 +151,7 @@ class Harness:
 
     def controller(self):
         config = json.loads((hub.ROOT / "config/central-review-hub.json").read_text())
-        # Enable only this in-memory fixture; the checked-in draft stays disabled.
+        # Exercise the active path independently of the shipping policy.
         config.update(enabled=True, paid_execution_authorized=True)
         return hub.Hub(config, api=self.api, sources=self.sources, lanes=self.lanes,
                        preflight=self.preflight, now=lambda: NOW)

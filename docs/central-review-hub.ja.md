@@ -15,9 +15,9 @@ one-shot準備を追加します。定期実行やlive課金権限は有効化�
 1回の実行ですべて成功したと報告されており、再実行していません。その後の修正用mock
 3ケースは **3 PASS／1 invocation／0.005秒** と報告されています。今回のreadiness変更では
 再実行しておらず、live受入ではありません。
-workflowと実連携の実PR受入は未実施です。[中央config](../config/central-review-hub.json)の
-`enabled`と`paid_execution_authorized`は現在どちらも`false`です。
-これらのファイルは、自動稼働やレビュー品質の受入を証明しません。
+2026-11-12時点では実PRでの受入は未実施で、[中央config](../config/central-review-hub.json)の
+`enabled`と`paid_execution_authorized`はどちらも`false`でした。
+その後、[2026-12-06の試運転](https://github.com/moruku36/multi-ai-workflow/actions/runs/47600177647)で外部PR 1件の両系統が完了しました。
 
 ## 中央で一度だけ行う設定
 
@@ -70,11 +70,10 @@ Ubuntu 24.04上でjob timeoutは20分です。
 
 installation内のリポジトリとopen PRを探索し、hub・private・fork・archived・disabled・
 別ownerのリポジトリ、draft PR、forkまたは削除済みhead、対象のdefault branch以外を
-baseとするPRを除外します。PRの`updated_at`はcutoffより**厳密に後**である必要が
-あります。open PRを走査してから`updated_at`で絞り込み、過去のbacklogのレビュー処理は
-行いません。有効化以前または同時刻が最終更新のPRは除外します。
-作成が古いPRでも有効化後に更新されれば対象になり得ます。過去を再処理するために
-cutoffを戻さないでください。全リポジトリinstallation内の新しい適格リポジトリにも
+baseとするPRを除外します。定期レビューの対象は、有効化のcutoffより後に作成されたPRです。
+そのPRのbaseまたはheadが変わると、再びレビュー対象になり得ます。有効化時点ですでに
+開いていたPRは、後からコメントやpushがあっても定期レビューの対象外です。
+全リポジトリinstallation内の新しい適格リポジトリにも
 対象ごとの設定は不要です。
 
 現在のdefault branch先端とPR headを再確認します。両laneには同じ固定merge-base/headの
