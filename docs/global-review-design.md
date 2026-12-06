@@ -13,7 +13,7 @@
 
 ## Current truth
 
-Baseline: `main` at `3be4c4739b046ad7e52642d98aff11c6fc8d664f`, including PR56 repair `1695df06`. Extend existing polling, reservations and signed one-target authorization. Checked-in recurring gates are false; current runtime variables, installation permissions, account/plan and protections are UNKNOWN. Historical real reviews were incomplete; old-base runs do not accept the correction. Reconcile conflicting mock records in P0; do not combine or replay them.
+Baseline: `main` at `3be4c4739b046ad7e52642d98aff11c6fc8d664f`, including PR56 repair `1695df06`. Extend existing polling, reservations and signed one-target authorization. At that revision, both checked-in recurring gates were false. The baseline survey did not verify runtime variables, installation permissions, account/plan or protections. See [operations](review-operations.md) for the current configuration. Historical real reviews were incomplete; old-base runs do not accept the correction. Reconcile conflicting mock records in P0; do not combine or replay them.
 
 Alibaba OpenCodeReview v1.13.7 and Cloudflare guidance (`c1c8a8c1471069fb0e188eeaff69b8e8db6564a8`) both use Xiaomi MiMo `mimo-v2.6-pro`: different methods are not provider independence. Lane success is not aggregate acceptance.
 

@@ -17,7 +17,7 @@ succeeded, but the later reviews for [#49](https://github.com/moruku36/multi-ai-
 and [#50](https://github.com/moruku36/multi-ai-workflow/pull/50) recorded
 `INCOMPLETE`, with both lanes `FAILED_OR_UNKNOWN`. Merging those PRs did not
 turn failed reviews into successful evidence or activate the
-[central review hub](central-review-hub.md), whose two config gates remain false.
+[central review hub](central-review-hub.md), whose two config gates were false on 2026-11-12. The recurring rollout enables both in source. Operators set a fresh UTC cutoff and then enable `CENTRAL_REVIEW_ENABLED` as described in [operations](review-operations.md).
 
 ## What runs
 
@@ -148,7 +148,7 @@ establish the precise failure cause, actual HTTP count or bill. Do not infer
 zero cost or retry the reserved pairs. The existing Alibaba adapter's unsupported
 Markdown handling is still unresolved on main.
 
-Next: preserve failed receipts, diagnose the actual lane failures, review and
-verify the repair, and perform bounded current-revision acceptance. Keep central
+The 2026-11-12 plan was to preserve failed receipts, diagnose the actual lane failures, review and
+verify the repair, and perform bounded current-revision acceptance. The plan kept central
 recurring execution disabled until its separate policy and live acceptance gates
-are satisfied.
+were satisfied.

@@ -29,7 +29,7 @@ owner管理下の既存・新規repositoryのPRに、バグレビュー、セキ
 | 項目 | source実装 | live / 歴史的証拠 | gap / 明日の受入 |
 |---|---|---|---|
 | 単repoレビュー | [workflow](../.github/workflows/automatic-dual-review.yml)、[controller](../tools/automatic_dual_review.py) `collect`, `main`。trusted base checkout、main向けPR event | README旧版は有効化・限定smoke成功、後続不完全を記録。現在のvariable/secret/実行は未照会 | 現在設定をreadbackし、fresh SHAで両lane完了・失敗時ブロックを検証 |
-| 中央hub | [hub](../tools/central_review_hub.py) `discover`, `current`, `Hub._run_targets`、[workflow](../.github/workflows/central-review-hub.yml) は30分poll | [config](../config/central-review-hub.json) のenabled/paidはfalse。runtime variableはUNKNOWN | configとliveを別々に確認。webhook・全対象台帳・CI集約は未実装 |
+| 中央hub | [hub](../tools/central_review_hub.py) `discover`, `current`, `Hub._run_targets`、[workflow](../.github/workflows/central-review-hub.yml) は30分poll | [config](../config/central-review-hub.json) のenabled/paidは照合基準のcommitでいずれもfalse。当時のruntime variableは未確認。現在の設定は[運用手順](review-operations.ja.md)を参照 | configとliveを別々に確認。webhook・全対象台帳・CI集約は未実装 |
 | 対象制限 | `eligible_repo`, `eligible_pr` はpublic/same-owner/non-fork/non-draft/default-base、hub自体除外。cutoff後のupdatedのみ | All repositories Appの過去設定は現在のinstallation権限の証明でない | 全installation inventoryと除外理由を可視化、backlogを無断再実行しない |
 | 入力と予算 | `collect`：20 paths、diff 65,536 bytes、before+after計65,536 bytes。full fetchは厳密なwire/disk上限でない | sourceの上限は実計測・hard quotaの証明でない | 上限維持。実行隔離・資源quotaを受入、超過はmanual |
 | レビュー方法 | Alibaba OpenCodeReview v1.13.7（workflow内SHA256固定）＋[Cloudflare guidance](dual-review.md)、vendor commit `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8` | 両実行providerはXiaomi MiMo `mimo-v2.6-pro`。別手法≠別provider | builder/providerと独立性を記録。必要な別providerレビューが無ければ受入不可 |
