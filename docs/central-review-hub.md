@@ -16,10 +16,10 @@ one-shot preparation; it does not enable recurring execution or live paid author
 cases were reported passed in one invocation and have not been rerun. The later
 three mocked repair cases are reported as **3 PASS / 1 invocation / 0.005s**;
 they were not rerun for this readiness change and are not live acceptance.
-The workflow and live integration have not been accepted on a real PR. Both `enabled` and
+As of 2026-11-12, real-PR acceptance was pending. Both `enabled` and
 `paid_execution_authorized` in [the central config](../config/central-review-hub.json)
-are currently `false`. These files do not establish live automation or review
-quality acceptance.
+were `false`. The [2026-12-06 pilot](https://github.com/moruku36/multi-ai-workflow/actions/runs/47600177647)
+subsequently completed both lanes on one external PR.
 
 ## One-time central setup
 

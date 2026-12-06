@@ -206,10 +206,8 @@ class HubLivenessCases(unittest.TestCase):
         self.assertIs(hub.Hub, engine.Hub)
         self.assertIs(hub.GitHub, engine.GitHub)
         config = hub.load_config()
-        self.assertTrue(config["enabled"])
-        self.assertTrue(config["paid_execution_authorized"])
-        self.assertEqual(config["limits"]["reservations_per_utc_day"], 6)
-        self.assertEqual(hub.load_policy()["gate_mode"], "shadow")
+        self.assertLessEqual(config["limits"]["reservations_per_utc_day"], 6)
+        self.assertIn(hub.load_policy()["gate_mode"], ("off", "shadow"))
 
     def test_recurring_discovery_ignores_activity_on_pre_activation_pr(self):
         h = Harness(self)

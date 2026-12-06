@@ -15,7 +15,7 @@
 署名付き試運転では[外部PR](https://github.com/moruku36/japanese-stock-data-app/pull/8)を1件予約し、providerへの4試行で両レビューが完了しました。下の構成図は2026-11-30時点の記録です。
 [調査結果](https://github.com/moruku36/multi-ai-workflow/actions/runs/47599536516)・[試運転](https://github.com/moruku36/multi-ai-workflow/actions/runs/47600177647)・[展開手順](docs/review-operations.ja.md)
 
-| 項目 | 現source・証拠 | 次の段階 |
+| 項目 | 2026-11-30時点のsource・証拠 | 当時の次の段階 |
 |---|---|---|
 | PRレビュー | バグ側（Alibaba OpenCodeReview）はXiaomi `mimo-v2.6-pro`、セキュリティ側（Cloudflare手法）は2026-11-30のsourceからOpenAI `gpt-6.1-terra`。同日（#88まで）の予約7件（#78・#79・#80・#83・#88）は全て両laneが完了し、いずれも人の判断が要る指摘または不足があった。実PRで接続が動くことは示すが、レビュー品質は未受入。 | レビュー品質の測定。ファイルを削除・移動するPRは課金後に失敗し得る。実装者と別providerのレビュアーを1社以上確認する。 |
 | 中央hub | poll、予約、署名one-target、無料の対象台帳・保護監査、shadow集約gateのsourceあり。checked-in recurring configはfalse、runtime variableは未設定（2026-11-30）。独立レビューを受けたgateとhubの修正をsourceに反映し（#85・#86）、[既知の制限](docs/review-operations.ja.md#事後レビューの指摘)がある。 | [順序どおり](docs/review-operations.ja.md#4-有効化の順序所有者の操作)実workflowで受入。webhookは未実装。 |

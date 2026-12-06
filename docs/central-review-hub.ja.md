@@ -15,9 +15,9 @@ one-shot準備を追加します。定期実行やlive課金権限は有効化�
 1回の実行ですべて成功したと報告されており、再実行していません。その後の修正用mock
 3ケースは **3 PASS／1 invocation／0.005秒** と報告されています。今回のreadiness変更では
 再実行しておらず、live受入ではありません。
-workflowと実連携の実PR受入は未実施です。[中央config](../config/central-review-hub.json)の
-`enabled`と`paid_execution_authorized`は現在どちらも`false`です。
-これらのファイルは、自動稼働やレビュー品質の受入を証明しません。
+2026-11-12時点では実PRでの受入は未実施で、[中央config](../config/central-review-hub.json)の
+`enabled`と`paid_execution_authorized`はどちらも`false`でした。
+その後、[2026-12-06の試運転](https://github.com/moruku36/multi-ai-workflow/actions/runs/47600177647)で外部PR 1件の両系統が完了しました。
 
 ## 中央で一度だけ行う設定
 
