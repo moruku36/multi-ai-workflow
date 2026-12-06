@@ -70,11 +70,10 @@ Ubuntu 24.04上でjob timeoutは20分です。
 
 installation内のリポジトリとopen PRを探索し、hub・private・fork・archived・disabled・
 別ownerのリポジトリ、draft PR、forkまたは削除済みhead、対象のdefault branch以外を
-baseとするPRを除外します。PRの`updated_at`はcutoffより**厳密に後**である必要が
-あります。open PRを走査してから`updated_at`で絞り込み、過去のbacklogのレビュー処理は
-行いません。有効化以前または同時刻が最終更新のPRは除外します。
-作成が古いPRでも有効化後に更新されれば対象になり得ます。過去を再処理するために
-cutoffを戻さないでください。全リポジトリinstallation内の新しい適格リポジトリにも
+baseとするPRを除外します。定期レビューの対象は、有効化のcutoffより後に作成されたPRです。
+そのPRのbaseまたはheadが変わると、再びレビュー対象になり得ます。有効化時点ですでに
+開いていたPRは、後からコメントやpushがあっても定期レビューの対象外です。
+全リポジトリinstallation内の新しい適格リポジトリにも
 対象ごとの設定は不要です。
 
 現在のdefault branch先端とPR headを再確認します。両laneには同じ固定merge-base/headの

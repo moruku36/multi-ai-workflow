@@ -10,6 +10,12 @@
 
 ## 1. P0 reconciliation: source, live and evidence
 
+The 2026-12-06 rollout configuration enrolls `japanese-stock-data-app` for the
+advisory gate. Its CI job is `lint-and-test` in `.github/workflows/ci.yml`.
+The paid hub discovers eligible public repositories through the App installation.
+Recurring discovery requires a PR opened after activation, addressing HUB-R5
+below. The rollout still needs a live signed pilot before recurring activation.
+
 Observed on 2026-11-30 through read-only GitHub API calls.
 
 | Item | Observation | Response |

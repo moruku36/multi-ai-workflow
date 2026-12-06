@@ -80,11 +80,10 @@ without cancellation on Ubuntu 24.04, with a 20-minute job timeout.
 
 Discovery uses installation repositories and open PRs, excluding the hub,
 private, forked, archived or disabled repositories, foreign owners, draft PRs,
-fork/deleted heads, and bases other than each target's default branch. A PR must
-have `updated_at` **strictly after** the cutoff. Discovery scans open PRs and then
-filters by `updated_at`; there is no historical backlog review processing. A PR
-last updated at or before activation is skipped. An older PR updated
-after activation can qualify. Do not move the cutoff backward to replay history.
+fork/deleted heads, and bases other than each target's default branch.
+Recurring discovery considers PRs opened strictly after the activation cutoff.
+Updates to those PRs can trigger another review for a new base/head. PRs already
+open at activation remain outside recurring discovery, including after a comment or push.
 New eligible repositories require no per-target setup under the all-repository
 installation.
 

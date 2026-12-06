@@ -12,6 +12,10 @@ Practical architecture, source-only PR review tools and configuration templates 
 
 ## What exists / what is next
 
+On 2026-12-06 the central inventory completed a live read-only scan and found 77 eligible public repositories.
+The signed pilot and recurring paid checks are pending. The architecture diagrams below describe the 2026-11-30 snapshot.
+See the [scan](https://github.com/moruku36/multi-ai-workflow/actions/runs/47599536516) and [rollout procedure](docs/review-operations.md).
+
 | Area | Current source and evidence | Next step |
 |---|---|---|
 | PR review | The bug lane (Alibaba OpenCodeReview) uses Xiaomi `mimo-v2.6-pro`; from the 2026-11-30 source the security lane (Cloudflare-guided) uses OpenAI `gpt-6.1-terra`. On 2026-11-30 (as of #88) all seven reservations, on #78, #79, #80, #83 and #88, completed both lanes, each with findings or gaps for a human. That shows the wiring works on real PRs; review quality is not accepted. | Measure review quality. PRs that delete or move files can fail after being paid for. At least one reviewer provider must differ from the builder. |

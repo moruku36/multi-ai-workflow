@@ -275,6 +275,7 @@ def pr_coverage(pr, *, full_name, default_branch, since):
         return "manual_required", "non_default_base"
     if since is None:
         return "deferred", "cutoff_unset"
-    if type(pr.get("updated_at")) is not str or pr["updated_at"] <= since:
+    if any(type(pr.get(field)) is not str or pr[field] <= since
+           for field in ("created_at", "updated_at")):
         return "manual_required", "before_cutoff"
     return "candidate", "eligible"
