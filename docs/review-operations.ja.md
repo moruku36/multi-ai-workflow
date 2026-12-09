@@ -140,8 +140,8 @@ OpenAI Codex（`gpt-6.2-sol`）による#86の独立確認（2026-11-30、最後
   policyの`commit_attestation`を必要とするよう変更した。
 - **HUB-R3A（low、未解決、制限として受入）：** 形式は正しいが値が誤っている`APP_INSTALLATION_MASK`は検出できない。
   さらにtokenの要求が失敗すると、token actionが実際のinstallation IDをログへ出し得る。
-- **HUB-R5（low、可能性、未解決）：** 定期レビューの対象判定はPRの`updated_at`を使う。外部の人のコメントで値が進むなら、
-  古いPRが予約を消費し得る。定期レビューの有効化前に確認する。
+- **HUB-R5（low、sourceで修正済み）：** 定期レビューの対象判定が`updated_at`のみを使っていた。外部の人のコメントで値が進むと、
+  古いPRが予約を消費し得た。定期探索で`created_at > since`を必須とするよう変更した（#91）。実PR受入待ち。
 
 ## 4. 有効化の順序（所有者の操作）
 

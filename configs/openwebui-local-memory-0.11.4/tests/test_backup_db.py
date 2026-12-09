@@ -79,6 +79,24 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(dest.read_bytes(), b"precious")
         self.assertNotIn("Backup created", out)
 
+    def test_refuses_overwrite_if_destination_appears_during_backup(self):
+        dest = self.out / "race.db"
+        orig_verify = bk.verify_schema
+
+        def race_hook(conn, label):
+            if label == "copy" and not dest.exists():
+                dest.write_bytes(b"appeared-during-verification")
+            return orig_verify(conn, label)
+
+        bk.verify_schema = race_hook
+        self.addCleanup(setattr, bk, "verify_schema", orig_verify)
+        code, out, err = self.backup(dest)
+        self.assertEqual(code, 1)
+        self.assertEqual(dest.read_bytes(), b"appeared-during-verification")
+        self.assertIn("already exists", err)
+        self.assertNotIn("Backup created", out)
+        self.assertFalse(Path(str(dest) + ".partial").exists())
+
     def test_refuses_destination_inside_repository(self):
         inside = bk.REPO_ROOT / "should-never-exist.db"
         code, out, err = self.backup(inside)

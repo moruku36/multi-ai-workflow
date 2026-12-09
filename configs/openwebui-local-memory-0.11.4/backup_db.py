@@ -118,6 +118,10 @@ def backup(source: Path, dest: Path) -> tuple[str, int]:
             dst = sqlite3.connect(str(partial))
             src.backup(dst)  # whole-database, consistent snapshot
             dst.commit()
+            # Ensure the standalone backup does not remain in WAL mode so read-only
+            # verification succeeds without requiring a shared-memory (-shm) file.
+            dst.execute("PRAGMA journal_mode=DELETE")
+            dst.commit()
         except sqlite3.Error as exc:
             raise BackupError(f"copy failed ({type(exc).__name__})") from None
         dst.close()
@@ -136,7 +140,16 @@ def backup(source: Path, dest: Path) -> tuple[str, int]:
             os.chmod(partial, 0o600)
         except OSError:
             pass
-        os.rename(partial, dest)  # fails if dest appeared meanwhile; never overwrites
+        # Fail closed if dest appeared meanwhile; never overwrite an existing file.
+        try:
+            os.link(partial, dest)
+            partial.unlink()
+        except FileExistsError:
+            raise BackupError("destination already exists; refusing to overwrite") from None
+        except OSError:
+            if dest.exists():
+                raise BackupError("destination already exists; refusing to overwrite")
+            os.rename(partial, dest)
     except BaseException:
         if dst is not None:
             dst.close()

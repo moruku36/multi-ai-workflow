@@ -49,7 +49,7 @@ flowchart LR
     class E,L,F none
 ```
 
-テキスト版：このrepoで動いているのは自動レビューとoffline CIです。ほかの公開repo向けの3つはsourceがありますが停止中で、それぞれ対象が違います。中央hubは、同じrepoから既定branchへのReadyのPRのうち、cutoff後に更新されたものをレビューします。対象台帳・保護監査は、installationの一覧を作り、対象repoを監査し、hubが除くものも含めてopen PRを分類します。shadow gateは、明示的に登録したrepoだけを見て、同じrepoから既定branchへのPRに結果を表示します。hubのreceiptは証拠として読み、ない場合はその旨を示します。webhook、merge時の強制、自動の修正handoffは未実装です。mergeは方針として必ず人が判断します。2026-11-30時点の状態です。
+テキスト版：このrepoで動いているのは自動レビューとoffline CIです。ほかの公開repo向けの3つはsourceがありますが停止中で、それぞれ対象が違います。中央hubは、同じrepoから既定branchへのReadyのPRのうち、cutoff後に作成されたものをレビューします。対象台帳・保護監査は、installationの一覧を作り、対象repoを監査し、hubが除くものも含めてopen PRを分類します。shadow gateは、明示的に登録したrepoだけを見て、同じrepoから既定branchへのPRに結果を表示します。hubのreceiptは証拠として読み、ない場合はその旨を示します。webhook、merge時の強制、自動の修正handoffは未実装です。mergeは方針として必ず人が判断します。2026-11-30時点の状態です。
 
 ### PR 1件の流れ
 
