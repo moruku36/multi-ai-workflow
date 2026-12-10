@@ -3,11 +3,13 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
+from pathlib import Path
 
 from check_central_review_hub import BASE, ENV, HEAD, NOW, TARGET, Harness
 from check_one_shot_integration import payload, target_ready
 import _central_review_hub_engine as engine
 import _central_review_hub_support as support
+import automatic_dual_review as auto
 
 
 class GitHubPaginationTests(unittest.TestCase):
@@ -176,6 +178,30 @@ class CentralHubEngineTests(unittest.TestCase):
         self.assertEqual(harness.receipts(), [])
         harness.sources.assert_not_called()
         harness.lanes.assert_not_called()
+
+
+class PreflightAppIdTests(unittest.TestCase):
+    def test_app_id_is_required_before_provider_or_cli_work(self):
+        env = {"GITHUB_REPOSITORY": support.HUB, "GH_TOKEN": "x",
+               "MIMO_API_KEY": "x", "OPENAI_API_KEY": "x", "OCR_BINARY": "/x"}
+        for app in ("", "abc", "0", "01"):
+            with patch.dict(support.os.environ, {**env, "APP_ID": app}, clear=True), \
+                    patch.object(auto.connection, "checked_binary") as binary:
+                with self.assertRaises(support.Blocked):
+                    support.preflight(auto)
+                binary.assert_not_called()
+
+    def test_valid_app_id_reaches_binary_preflight(self):
+        binary = Path("/offline/ocr")
+        env = {"GITHUB_REPOSITORY": support.HUB, "GH_TOKEN": "x", "APP_ID": "77",
+               "MIMO_API_KEY": "x", "OPENAI_API_KEY": "x", "OCR_BINARY": str(binary)}
+        with patch.dict(support.os.environ, env, clear=True), \
+                patch.object(auto.connection, "checked_binary",
+                             return_value=(binary, "0" * 64)), \
+                patch.object(support.os, "access", return_value=True), \
+                patch.object(support.shutil, "which", return_value="/usr/bin/git"), \
+                patch.object(support.Path, "home", return_value=Path("/offline-home")):
+            self.assertEqual(support.preflight(auto), binary)
 
 
 if __name__ == "__main__":
