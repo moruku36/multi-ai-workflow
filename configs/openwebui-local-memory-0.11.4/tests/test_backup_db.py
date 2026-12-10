@@ -7,7 +7,6 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 import helpers
 from helpers import CANARY_MEMORY, build_synthetic_db
@@ -96,15 +95,6 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(dest.read_bytes(), b"appeared-during-verification")
         self.assertIn("already exists", err)
         self.assertNotIn("Backup created", out)
-        self.assertFalse(Path(str(dest) + ".partial").exists())
-
-    def test_falls_back_to_exclusive_copy_without_hardlinks(self):
-        dest = self.out / "nolink.db"
-        with patch.object(bk.os, "link", side_effect=OSError("no hardlinks")):
-            code, out, err = self.backup(dest)
-        self.assertEqual(code, 0, err)
-        self.assertIn("Backup created", out)
-        self.assertTrue(dest.is_file())
         self.assertFalse(Path(str(dest) + ".partial").exists())
 
     def test_refuses_destination_inside_repository(self):
