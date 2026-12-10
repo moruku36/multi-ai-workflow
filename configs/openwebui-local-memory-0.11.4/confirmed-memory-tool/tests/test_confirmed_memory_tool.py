@@ -294,6 +294,8 @@ class DedupeTests(IsolatedCase):
 
         async def main():
             nonlocal release
+            # Created here, not in the test method: asyncio.run() clears the main
+            # thread loop afterwards, and Python 3.9 Events need a running loop.
             release = asyncio.Event()
             tool = cmt.Tools(writer=writer)
             kw = dict(__request__=REQ, __user__=USER, __event_call__=slow_dialog, __model__=MODEL)
