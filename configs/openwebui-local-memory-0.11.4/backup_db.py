@@ -22,6 +22,7 @@ import hashlib
 import os
 import sqlite3
 import sys
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -109,7 +110,13 @@ def backup(source: Path, dest: Path) -> tuple[str, int]:
     if not source.is_file():
         raise BackupError("source database not found")
     dest = validate_destination(source, dest)
-    partial = Path(str(dest) + ".partial")
+    token = hashlib.sha256(f"{os.getpid()}:{time.monotonic()}".encode()).hexdigest()[:16]
+    partial = dest.parent / f".tmp-{token}-{dest.name}.partial"
+    try:
+        fd = os.open(partial, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        os.close(fd)
+    except (FileExistsError, OSError) as exc:
+        raise BackupError(f"cannot create temporary backup file ({type(exc).__name__})") from exc
     src = _readonly_conn(source)
     dst = None
     try:
@@ -117,6 +124,10 @@ def backup(source: Path, dest: Path) -> tuple[str, int]:
         try:
             dst = sqlite3.connect(str(partial))
             src.backup(dst)  # whole-database, consistent snapshot
+            dst.commit()
+            # Ensure the standalone backup does not remain in WAL mode so read-only
+            # verification succeeds without requiring a shared-memory (-shm) file.
+            dst.execute("PRAGMA journal_mode=DELETE")
             dst.commit()
         except sqlite3.Error as exc:
             raise BackupError(f"copy failed ({type(exc).__name__})") from None
@@ -136,7 +147,19 @@ def backup(source: Path, dest: Path) -> tuple[str, int]:
             os.chmod(partial, 0o600)
         except OSError:
             pass
-        os.rename(partial, dest)  # fails if dest appeared meanwhile; never overwrites
+        # Fail closed if dest appeared meanwhile; never overwrite an existing file.
+        try:
+            os.link(partial, dest)
+        except FileExistsError:
+            raise BackupError("destination already exists; refusing to overwrite") from None
+        except OSError as exc:
+            raise BackupError("cannot create the destination atomically; refusing to overwrite") from exc
+        # Destination is durably placed. Handle cleanup separately so unlink errors
+        # do not report a false creation failure when private data is already at dest.
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
     except BaseException:
         if dst is not None:
             dst.close()
