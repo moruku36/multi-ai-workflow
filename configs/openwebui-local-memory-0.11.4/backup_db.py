@@ -147,9 +147,25 @@ def backup(source: Path, dest: Path) -> tuple[str, int]:
         except FileExistsError:
             raise BackupError("destination already exists; refusing to overwrite") from None
         except OSError:
-            if dest.exists():
-                raise BackupError("destination already exists; refusing to overwrite")
-            os.rename(partial, dest)
+            # Some filesystems have no hard links. Create the destination exclusively
+            # and copy; never fall back to rename, which can replace a concurrent file.
+            try:
+                fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                raise BackupError("destination already exists; refusing to overwrite") from None
+            try:
+                with os.fdopen(fd, "wb") as out, partial.open("rb") as source:
+                    while True:
+                        chunk = source.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                    out.flush()
+                    os.fsync(out.fileno())
+                partial.unlink()
+            except BaseException:
+                dest.unlink(missing_ok=True)
+                raise
     except BaseException:
         if dst is not None:
             dst.close()
