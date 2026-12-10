@@ -5,7 +5,9 @@
 import hashlib, json, os, signal, stat, sys, time, types, uuid
 
 HELPER = 'check_review_inventory_ci.py'
-HELPER_SHA = '0ef2b742fcdf45a14dbbc409eca181fab98910f0d55f009515f0c3aed901d4b3'
+HELPER_SHA = '825ed13b7692f965c720686657564d12402b507008a439358b9f3d64b3c5082f'
+# Digest of tools/check_review_inventory_ci.py on main after #93; the snapshot bootstrap
+# loads that helper from the trusted base checkout and refuses any other content.
 REPO, REPO_ID, HEADBR = 'moruku36/multi-ai-workflow', 1365934149, 'feat/review-inventory-snapshot-v1'
 WF = '.github/workflows/snapshot-trusted.yml'
 INV, SNAP = 'tools/review_inventory.py', 'tools/review_inventory_snapshot.py'
