@@ -5,6 +5,10 @@
 > **Status (2026-11-30): source only. Every gate is off and no real workflow run is accepted.**
 > This document authorizes no spending, activation or merge.
 >
+> **2026-12-10:** the checked-in recurring config gates are `true` since #91, while the runtime
+> switches stay unset and no recurring run is accepted; the 2026-12-06 signed pilot completed
+> both lanes on one external PR. The 2026-11-30 sentence above records the earlier state.
+>
 > **Reviewers (owner decision, 2026-11-30):** Xiaomi `mimo-v2.6-pro` for bugs and OpenAI `gpt-6.1-terra` for
 > security. Builders are declared per PR, and at least one independent reviewer is required.
 
@@ -152,8 +156,8 @@ owner accepted HUB-R3A and merged that revision:
   belong to another PR or base. It now needs `commit_attestation` in the policy.
 - **HUB-R3A (low), open, accepted as a limitation:** a well-formed but wrong `APP_INSTALLATION_MASK` is not
   detected. If the token request then also fails, the token action can log the real installation ID.
-- **HUB-R5 (low), plausible, open:** recurring eligibility uses the PR's `updated_at`. If a comment by an outsider
-  advances it, an older PR could consume a reservation. Verify this before enabling the recurring review.
+- **HUB-R5 (low), fixed in source:** recurring eligibility previously used only `updated_at`. If a comment by an outsider
+  advanced it, an older PR could consume a reservation. It now requires `created_at > since` in recurring discovery (#91); live acceptance pending.
 
 ## 4. Activation order (owner actions)
 
