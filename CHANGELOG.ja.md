@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) | [日本語](CHANGELOG.ja.md)
 
+## 2026-12-10
+
+- WALバックアップ検証の修正と、予測不能な一時名・linkによる排他配置をmerge（#92）。openwebuiバックアップの試験はローカルPython 3.9で全件成功。
+- 信頼在庫ブートストラップのdocsピンを更新（#93）、中央hubのpreflightが整形式の`APP_ID`を必須とするよう変更（#94）。
+
 ## 2026-11-30
 
 - 中央ハブのlauncherを#71で検証したengineへ切替え、重複実装を削除。全ゲートは無効のまま。

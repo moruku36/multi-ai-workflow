@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) | [日本語](CHANGELOG.ja.md)
 
+## 2026-12-10
+
+- Merged the WAL backup verification fix and the link-based exclusive publication with an unpredictable temporary name (#92); the openwebui backup suite passes locally on Python 3.9.
+- Refreshed the trusted inventory bootstrap's documentation pins (#93) and required a well-formed `APP_ID` in the central hub preflight (#94).
+
 ## 2026-11-30
 
 - Switched the central hub launcher to the engine qualified in #71 and removed the duplicate implementation. All gates stay off.
