@@ -283,18 +283,15 @@ class ValidationTests(IsolatedCase):
 class DedupeTests(IsolatedCase):
     def test_concurrent_same_user_same_candidate_one_dialog_one_write(self):
         writer = FakeWriter()
+        release = asyncio.Event()
         events = []
-        release: asyncio.Event | None = None
 
         async def slow_dialog(event):
             events.append(event)
-            assert release is not None
             await release.wait()
             return True
 
         async def main():
-            nonlocal release
-            release = asyncio.Event()
             tool = cmt.Tools(writer=writer)
             kw = dict(__request__=REQ, __user__=USER, __event_call__=slow_dialog, __model__=MODEL)
             first = asyncio.ensure_future(tool.save_confirmed_memory("Synthetic fact.", **kw))
