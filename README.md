@@ -50,7 +50,7 @@ flowchart LR
     class E,L,F none
 ```
 
-Text version: the automatic review and the offline CI run for this repository. Three parts for other public repositories exist in source but are off, each with its own scope. The central hub would review ready pull requests from the same repository to the default branch that were opened after its cutoff. The coverage ledger and protection audit would list the installation, audit the eligible repositories and classify their open pull requests, including those the hub excludes. The shadow gate would look only at explicitly enrolled repositories, publish on same-repository pull requests to the default branch, and read hub receipts as evidence, reporting when there is none. The webhook, merge-time enforcement and automatic fix handoff are not built. A human decides every merge by policy. State as of 2026-11-30.
+Text version: the automatic review and the offline CI run for this repository. Three parts for other public repositories exist in source but are off, each with its own scope. The central hub would review ready pull requests from the same repository to the default branch that changed after its cutoff. The coverage ledger and protection audit would list the installation, audit the eligible repositories and classify their open pull requests, including those the hub excludes. The shadow gate would look only at explicitly enrolled repositories, publish on same-repository pull requests to the default branch, and read hub receipts as evidence, reporting when there is none. The webhook, merge-time enforcement and automatic fix handoff are not built. A human decides every merge by policy. State as of 2026-11-30.
 
 ### One pull request, step by step
 

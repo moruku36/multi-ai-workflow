@@ -2,15 +2,6 @@
 
 [English](CHANGELOG.md) | [日本語](CHANGELOG.ja.md)
 
-## 2026-12-09
-
-- `configs/openwebui-local-memory-0.11.4/backup_db.py`: コピー閉鎖前にjournal modeをDELETEへ切り替えることで、書き込み可能な`-shm`なしでも読み取り専用検証が通るようWALバックアップ検証を修正。
-- `backup_db.py`: linkを利用した排他的配置により、バックアップ中の出力先競合出現に対する上書き防止を強化。
-- `confirmed-memory-tool`: 非同期イベント生成をコルーチン実行時へ移し、Python 3.9〜3.13で`tools/check_quality.py`が決定論的にPASSするよう修正。
-- `tools/check_review_inventory_ci.py`: docs更新に伴うピンハッシュ不整合を修正し、`tools/check_review_snapshot_ci.py`の`HELPER_SHA`を更新。
-- `tools/_central_review_hub_support.py`: `preflight`で`APP_ID`の妥当性を検証し、未設定・不正時に予約前にfail-closedに停止するよう強化。
-- READMEの探索対象説明を実装（cutoff後に作成されたPR）と整合させ、運用手順書内のHUB-R5対応状況を更新。
-
 ## 2026-11-30
 
 - 中央ハブのlauncherを#71で検証したengineへ切替え、重複実装を削除。全ゲートは無効のまま。

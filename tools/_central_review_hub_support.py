@@ -496,8 +496,6 @@ def preflight(auto):
     require(Path(auto.__file__).resolve() == ROOT / "tools/automatic_dual_review.py")
     require(auto.connection.MODEL == REVIEWERS["alibaba"]["model"])
     token("GH_TOKEN")
-    app = os.environ.get("APP_ID", "")
-    require(re.fullmatch(r"[1-9][0-9]{0,15}", app) is not None)
     for row in REVIEWERS.values():
         token(row["key"])
     auto.dual_review.verify_skill()

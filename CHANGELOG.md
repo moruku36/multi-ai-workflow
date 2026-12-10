@@ -2,15 +2,6 @@
 
 [English](CHANGELOG.md) | [日本語](CHANGELOG.ja.md)
 
-## 2026-12-09
-
-- Fixed SQLite WAL backup verification in `configs/openwebui-local-memory-0.11.4/backup_db.py` by switching the copy's journal mode to DELETE before closing, allowing read-only verification without writeable `-shm` requirements.
-- Hardened destination overwrite prevention in `backup_db.py` against race conditions using link-based atomic replacement.
-- Fixed Python 3.9 event loop compatibility in `confirmed-memory-tool` unit tests, ensuring `tools/check_quality.py` passes deterministically across Python 3.9-3.13.
-- Fixed documentation pin drift in `tools/check_review_inventory_ci.py` and updated `HELPER_SHA` in `tools/check_review_snapshot_ci.py`.
-- Added `APP_ID` validation to `preflight` in `tools/_central_review_hub_support.py` to ensure missing app configurations fail closed before any review reservation.
-- Aligned README discovery descriptions with implementation (PRs opened after cutoff) and updated HUB-R5 status in review operations guides.
-
 ## 2026-11-30
 
 - Switched the central hub launcher to the engine qualified in #71 and removed the duplicate implementation. All gates stay off.

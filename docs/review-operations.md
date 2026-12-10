@@ -152,8 +152,8 @@ owner accepted HUB-R3A and merged that revision:
   belong to another PR or base. It now needs `commit_attestation` in the policy.
 - **HUB-R3A (low), open, accepted as a limitation:** a well-formed but wrong `APP_INSTALLATION_MASK` is not
   detected. If the token request then also fails, the token action can log the real installation ID.
-- **HUB-R5 (low), fixed in source:** recurring eligibility previously used only `updated_at`. If a comment by an outsider
-  advanced it, an older PR could consume a reservation. It now requires `created_at > since` in recurring discovery (#91); live acceptance pending.
+- **HUB-R5 (low), plausible, open:** recurring eligibility uses the PR's `updated_at`. If a comment by an outsider
+  advances it, an older PR could consume a reservation. Verify this before enabling the recurring review.
 
 ## 4. Activation order (owner actions)
 
