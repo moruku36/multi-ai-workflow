@@ -6,7 +6,6 @@
 
 - Merged the WAL backup verification fix and the link-based exclusive publication with an unpredictable temporary name (#92); the openwebui backup suite passes locally on Python 3.9.
 - Refreshed the trusted inventory bootstrap's documentation pins (#93) and required a well-formed `APP_ID` in the central hub preflight (#94).
-- Pending at this writing: README cutoff wording (#96), snapshot bootstrap helper pin (#97), Python 3.9 event-loop test fix (#98), and an operations-guide status/HUB-R5 refresh (open).
 
 ## 2026-11-30
 
