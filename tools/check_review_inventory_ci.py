@@ -21,8 +21,8 @@ FL = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 PINS = {
   'tools/review_inventory.py': 'd48f1d1ecdd9885beca1db2fca9b7067ed6784cbeaff9c5e9d08eccaa98ae782',
   'tests/check_review_inventory.py': '1d6475e89f5be0f77e5a8cd3f3711a0687dcf12467f4f23c73f1f45565bbcc93',
-  'docs/review-inventory.md': '03fd95074c92f9532eee4a0d35e798b3a190a02bb95386aeab761075d31fcb79',
-  'docs/review-inventory.ja.md': '7c5125578f278eb3af847299d07b3471bef2986ae08030be4ab1d1c39f64dc46',
+  'docs/review-inventory.md': '56f8ce01ff84702e5344b55f7629e2fad56db2c1053ac69e8e757523d3ddb8d5',
+  'docs/review-inventory.ja.md': '1694fb389af72a4bcb0614a656870eb401e4a536510cba86ca12a2a911c885e3',
 }
 ALLOWED = tuple(PINS)
 # Event/workflow identity is a consistency check inside the trusted runner boundary, not attestation.
