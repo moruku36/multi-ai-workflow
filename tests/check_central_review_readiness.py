@@ -351,5 +351,87 @@ class SnapshotAttributionCases(unittest.TestCase):
         self.assertEqual(ok["local_diff"]["snapshot_reason"], "within")
 
 
+class TestCollectParityRegressions(unittest.TestCase):
+    def test_raw_substring_markers_coexistence_cap_empty_and_near_miss(self):
+        for raw in (
+            b"+GIT binary patch\n", b"-GIT binary patch\n", b" GIT binary patch\n",
+            b"+preGIT binary patchsuf\n", b"-xGIT binary patchx\n", b" xGIT binary patchx\n",
+            b"GIT binary patch\r\n", b"+secret_xyz\rGIT binary patch\n",
+        ):
+            ctx, _ = _mock_git_fixture(trees={"a.py": (1, 2)}, diff=raw)
+            with ctx:
+                res = readiness.measure()
+            self.assertEqual((res["status"], res["blockers"], res["diff_bytes"]),
+                             ("BLOCKED", ["unsupported_blob"], len(raw)))
+            blob = json.dumps(res)
+            self.assertNotIn("GIT binary patch", blob)
+            self.assertNotIn("secret_xyz", blob)
+        for raw, expected in (
+            (b"GIT binary patch\n", {"binary_diff"}),
+            (b"Binary files a/a.py and b/a.py differ\n", {"binary_diff"}),
+            (b"+xGIT binary patchx\nGIT binary patch\n", {"binary_diff", "unsupported_blob"}),
+            (b"+GIT binary patch\nBinary files a/a.py and b/a.py differ\n",
+             {"binary_diff", "unsupported_blob"}),
+            (b"+GIT binary patch\n" + b"x" * 65536, {"diff_cap", "unsupported_blob"}),
+            (b"", {"empty_diff"}),
+        ):
+            ctx, _ = _mock_git_fixture(trees={"a.py": (1, 2)}, diff=raw)
+            with ctx:
+                res = readiness.measure()
+            self.assertEqual((res["status"], res["diff_bytes"]), ("BLOCKED", len(raw)))
+            self.assertEqual(set(res["blockers"]), expected)
+        for raw in (b"+GIT binary patc\n", b"+git binary patch\n"):
+            ctx, _ = _mock_git_fixture(trees={"a.py": (1, 2)}, diff=raw)
+            with ctx:
+                res = readiness.measure()
+            self.assertEqual((res["status"], res["blockers"], res["snapshot_reason"]),
+                             ("LOCAL_SIZE_CAPS_ONLY", [], "within"))
+
+    def test_invalid_paths_coexistence_valid_near_miss_and_no_ls_tree(self):
+        for bad, expected in (
+            ("a\\leak_xyz.py", {"invalid_path"}), ("/abs/leak_xyz.py", {"invalid_path"}),
+            ("a//leak_xyz.py", {"invalid_path"}), ("a/leak_xyz/", {"invalid_path"}),
+            ("a/./leak_xyz.py", {"invalid_path", "control_path"}),
+            ("a/../leak_xyz.py", {"invalid_path", "control_path"}),
+            (".git/leak_xyz", {"invalid_path", "control_path"}),
+            ("sub/.Git/leak_xyz", {"invalid_path", "control_path"}),
+        ):
+            ctx, ls_calls = _mock_git_fixture(trees={bad: (1, 2)}, diff=b"+ok\n")
+            with ctx:
+                res = readiness.measure()
+            self.assertEqual((res["status"], ls_calls, res["snapshot_reason"]),
+                             ("BLOCKED", [], "incomplete"))
+            self.assertEqual(set(res["blockers"]), expected)
+            self.assertEqual((res["before_after_blob_bytes"], res["max_pair_bytes"]), (None, None))
+            self.assertNotIn("leak_xyz", json.dumps(res))
+        for path, status, expected in (
+            ("foo.git/ok.py", "LOCAL_SIZE_CAPS_ONLY", []),
+            (".gitignore", "BLOCKED", ["control_path"]),
+        ):
+            ctx, ls_calls = _mock_git_fixture(trees={path: (1, 2)}, diff=b"+ok\n")
+            with ctx:
+                res = readiness.measure()
+            self.assertEqual((res["status"], res["blockers"], res["snapshot_reason"]),
+                             (status, expected, "within"))
+            self.assertTrue(ls_calls)
+
+    def test_readiness_no_authority_and_no_leakage(self):
+        for trees, raw, expected in (
+            ({"a.py": (1, 2)}, b"", {"empty_diff"}),
+            ({"sub/.Git/leak_xyz": (1, 2)}, b"+secret_xyz GIT binary patch\n",
+             {"control_path", "invalid_path", "unsupported_blob"}),
+            ({"foo.git/leak_xyz.py": (1, 2)}, b"+GIT binary patc\n", set()),
+        ):
+            ctx, _ = _mock_git_fixture(trees=trees, diff=raw)
+            with ctx, patch.object(readiness, "policy_observations", return_value={}):
+                out = readiness.readiness()
+            self.assertIs(out["live_acceptance"], False)
+            self.assertEqual(out["status"], "PENDING_NOT_AUTHORIZED")
+            self.assertEqual(set(out["local_diff"]["blockers"]), expected)
+            blob = json.dumps(out)
+            self.assertNotIn("secret_xyz", blob)
+            self.assertNotIn("leak_xyz", blob)
+
+
 if __name__ == "__main__":
     unittest.main()

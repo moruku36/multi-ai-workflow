@@ -81,7 +81,13 @@ def policy_observations():
             "scope": "fixed worktree files; observations confer no authority"}
 
 
-import review_admission
+_saved_dont_write_bytecode = sys.dont_write_bytecode
+sys.dont_write_bytecode = True
+try:
+    import review_admission
+finally:
+    sys.dont_write_bytecode = _saved_dont_write_bytecode
+    del _saved_dont_write_bytecode
 
 GIT_BLOCKERS = frozenset({"git_deadline", "git_output_cap", "git_failed"})
 SNAPSHOT_BLOCKERS = GIT_BLOCKERS | frozenset({
@@ -90,7 +96,8 @@ SNAPSHOT_BLOCKERS = GIT_BLOCKERS | frozenset({
 })
 FIXED_BLOCKERS = SNAPSHOT_BLOCKERS | frozenset({
     "invalid_commit", "invalid_merge_base", "empty_diff", "path_cap",
-    "diff_cap", "binary_diff", "snapshot_cap", "control_path", "invalid_path",
+    "diff_cap", "binary_diff", "unsupported_blob", "snapshot_cap",
+    "control_path", "invalid_path",
 })
 LS_TREE_HEADER = re.compile(
     rb"([0-7]{6}) (blob|tree|commit|tag) ([0-9a-f]{40}) +([0-9]+|-)"
@@ -124,9 +131,9 @@ def _add_blocker(report, code):
 
 
 def _is_valid_git_path(path):
-    if not path or path.startswith("/") or path.endswith("/"):
+    if not path or path.startswith("/") or "\\" in path:
         return False
-    return all(part not in ("", ".", "..") for part in path.split("/"))
+    return all(part.lower() not in ("", ".", "..", ".git") for part in path.split("/"))
 
 
 def _check_control_paths(report, decoded_paths):
@@ -257,11 +264,17 @@ def measure():
         if not isinstance(diff, bytes):
             raise Blocked("measurement_unknown")
         report["diff_bytes"] = len(diff)
+        if not diff:
+            _add_blocker(report, "empty_diff")
         if len(diff) > MAX_SOURCE:
             _add_blocker(report, "diff_cap")
+        lines = diff.split(b"\n")
         if any(line == b"GIT binary patch" or line.startswith(b"Binary files ")
-               for line in diff.splitlines()):
+               for line in lines):
             _add_blocker(report, "binary_diff")
+        if any(b"GIT binary patch" in line and line != b"GIT binary patch"
+               for line in lines):
+            _add_blocker(report, "unsupported_blob")
     except Exception as error:
         code = _blocked_code(error, GIT_BLOCKERS)
         _add_blocker(report, code)
