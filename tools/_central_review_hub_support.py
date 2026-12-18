@@ -353,8 +353,12 @@ def immutable_sources(auto, limits, deadline, repository, base, head):
         # executable configuration in that scaffolding. Reject rather than omit.
         for path in snapshots:
             parts = path.casefold().split("/")
-            require(not any(p.startswith(".") or "opencodereview" in p
-                            or p in ("config.json", "rule.json") for p in parts))
+            if any(p.startswith(".") or "opencodereview" in p
+                   or p in ("config.json", "rule.json") for p in parts):
+                import review_admission
+                raise review_admission.SourceRejected(
+                    review_admission.SourceReason.CONTROL_PATH,
+                    "control path unsupported")
         yield {"base_tip_sha": base, **binding}, diff, snapshots
 
 

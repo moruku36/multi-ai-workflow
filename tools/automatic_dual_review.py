@@ -145,12 +145,22 @@ def collect(repo, base, head):
     base = git(repo, 'merge-base', base, head).decode().strip()
     raw = git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
               '--binary', base, head, '--')
-    if not raw or len(raw) > MAX_DIFF_BYTES or b'GIT binary patch' in raw:
+    if not raw:
         raise ValueError('empty, binary or oversized diff')
+    if len(raw) > MAX_DIFF_BYTES:
+        raise review_admission.SourceRejected(
+            review_admission.SourceReason.DIFF_LIMIT,
+            'empty, binary or oversized diff')
+    if b'GIT binary patch' in raw:
+        raise review_admission.SourceRejected(
+            review_admission.SourceReason.UNSUPPORTED_BLOB,
+            'empty, binary or oversized diff')
     paths = git(repo, 'diff', '--name-only', '--no-renames', '-z',
                 base, head, '--').decode().split('\0')[:-1]
     if len(paths) > 20:
-        raise ValueError('too many changed paths')
+        raise review_admission.SourceRejected(
+            review_admission.SourceReason.PATH_LIMIT,
+            'too many changed paths')
     review_admission.reject_control_paths(paths)
     snapshots, total = {}, 0
     for path in paths:
@@ -164,13 +174,25 @@ def collect(repo, base, head):
             if entry:
                 mode, kind, oid = entry.split(b'\t', 1)[0].split()
                 if mode != b'100644' or kind != b'blob':
-                    raise ValueError('symlinks and submodules unsupported')
+                    raise review_admission.SourceRejected(
+                        review_admission.SourceReason.UNSUPPORTED_BLOB,
+                        'symlinks and submodules unsupported')
                 total += int(git(repo, 'cat-file', '-s', oid.decode()))
                 if total > MAX_SNAPSHOT_BYTES:
-                    raise ValueError('source snapshots exceed budget')
-                data = git(repo, 'cat-file', 'blob', oid.decode()).decode('utf-8')
+                    raise review_admission.SourceRejected(
+                        review_admission.SourceReason.SNAPSHOT_LIMIT,
+                        'source snapshots exceed budget')
+                blob = git(repo, 'cat-file', 'blob', oid.decode())
+                try:
+                    data = blob.decode('utf-8')
+                except UnicodeDecodeError as exc:
+                    raise review_admission.SourceRejected(
+                        review_admission.SourceReason.UNSUPPORTED_BLOB,
+                        str(exc)) from exc
                 if '\0' in data:
-                    raise ValueError('binary source')
+                    raise review_admission.SourceRejected(
+                        review_admission.SourceReason.UNSUPPORTED_BLOB,
+                        'binary source')
             pair.append(data)
         snapshots[path] = pair
     return {'base_sha': base, 'head_sha': head,
