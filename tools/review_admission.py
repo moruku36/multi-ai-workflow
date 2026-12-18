@@ -5,6 +5,7 @@ Every check fails closed. Nothing here reads policy, labels or text from a PR.
 from __future__ import annotations
 
 from datetime import timedelta
+from enum import Enum
 
 MAX_RESERVATIONS_PER_UTC_DAY = 30  # Owner decision, 2026-11-30. The central hub keeps its own.
 DAY_MARGIN = timedelta(minutes=15)  # The job is cancelled after 10.
@@ -34,12 +35,51 @@ def require_eligible(pr, repository, base, head):
     require(pr['base']['sha'] == base and pr['head']['sha'] == head, 'pull request moved')
 
 
+class SourceReason(Enum):
+    SNAPSHOT_LIMIT = "snapshot_limit"
+    DIFF_LIMIT = "diff_limit"
+    PATH_LIMIT = "path_limit"
+    CONTROL_PATH = "control_path"
+    UNSUPPORTED_BLOB = "unsupported_blob"
+
+
+_SOURCE_REASON_CODES = {
+    SourceReason.SNAPSHOT_LIMIT: "snapshot_limit",
+    SourceReason.DIFF_LIMIT: "diff_limit",
+    SourceReason.PATH_LIMIT: "path_limit",
+    SourceReason.CONTROL_PATH: "control_path",
+    SourceReason.UNSUPPORTED_BLOB: "unsupported_blob",
+}
+
+
+class SourceRejected(ValueError):
+    """Typed source admission rejection carrying a fixed SourceReason."""
+
+    def __init__(self, reason, message):
+        if type(reason) is not SourceReason:
+            raise TypeError("SourceReason member required")
+        super().__init__(message)
+        self.reason = reason
+
+
+def source_reason(exc):
+    """Return a fixed source_reason code only for an exact typed rejection."""
+    if type(exc) is SourceRejected:
+        reason = getattr(exc, "reason", None)
+        if type(reason) is SourceReason:
+            return _SOURCE_REASON_CODES.get(reason, "unknown")
+    return "unknown"
+
+
 def reject_control_paths(paths):
     """The pinned CLI loads project rules; never materialize target-controlled config."""
     for path in paths:
         for part in path.casefold().split('/'):
-            require(not (part.startswith('.') or 'opencodereview' in part
-                         or part in ('config.json', 'rule.json')), 'control path unsupported')
+            if (part.startswith('.') or 'opencodereview' in part
+                    or part in ('config.json', 'rule.json')):
+                raise SourceRejected(
+                    SourceReason.CONTROL_PATH,
+                    'control path unsupported')
 
 
 def complete_rows(page, key):

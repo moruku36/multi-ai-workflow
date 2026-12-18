@@ -146,10 +146,15 @@ def check_summary(report, maximum):
     body = json_bytes(report).decode("ascii")
     # All source-derived strings have gone through plain(); no fence breakers
     # or mentions survive. Raw source/provider bodies are never included.
+    notice = ""
+    if report.get("status") == "SOURCE_BLOCKED_OR_UNKNOWN":
+        notice = ("\n\nManual review is required; see source_reason in the JSON receipt "
+                  "below. Source snapshots combine full before and after files and are "
+                  "capped at 65536 bytes even for a tiny diff.")
     summary = ("Partial source-only review; builder independence is not checked here. "
                "Untrusted finding previews require human resolution. No quality acceptance "
-               "or merge authorization. Unknown outcomes consume reservations.\n\n```json\n"
-               + body + "\n```")
+               "or merge authorization. Unknown outcomes consume reservations."
+               + notice + "\n\n```json\n" + body + "\n```")
     require(len(summary.encode()) <= maximum)
     return {"title": "Central review receipt", "summary": summary}
 
@@ -460,8 +465,10 @@ class Hub:
                         require(binding["base_tip_sha"] == base and binding["head_sha"] == head)
                         sha(binding["base_sha"])
                         require(re.fullmatch(r"[0-9a-f]{64}", binding["diff_sha256"]))
-                    except Exception:
+                    except Exception as exc:
+                        import review_admission
                         report["status"] = "SOURCE_BLOCKED_OR_UNKNOWN"
+                        report["source_reason"] = review_admission.source_reason(exc)
                         self.update_target(repository, check_id, target_identity, head, report, "failure")
                         self.aggregate["failed_or_unknown"] += 1
                         any_failure = True

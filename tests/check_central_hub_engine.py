@@ -204,5 +204,12 @@ class PreflightAppIdTests(unittest.TestCase):
             self.assertEqual(support.preflight(auto), binary)
 
 
+def load_tests(loader, tests, pattern):
+    import check_hub_source_reason
+
+    tests.addTests(loader.loadTestsFromModule(check_hub_source_reason))
+    return tests
+
+
 if __name__ == "__main__":
     unittest.main()
