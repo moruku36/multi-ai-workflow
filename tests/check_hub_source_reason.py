@@ -1,6 +1,7 @@
 import json
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import contextmanager
 from copy import deepcopy
@@ -26,6 +27,7 @@ from check_central_review_hub import (
     report,
 )
 
+import _central_review_hub_support as support
 import automatic_dual_review as auto
 import review_admission
 import review_merge_gate
@@ -381,3 +383,112 @@ class TestCollectEdgeLimits(unittest.TestCase):
         self.assertIs(ctx.exception.reason, review_admission.SourceReason.PATH_LIMIT)
         self.assertEqual(review_admission.source_reason(ctx.exception), "path_limit")
         self.assertEqual(str(ctx.exception), "too many changed paths")
+
+
+class ImmutableSourcesSourceReasonTests(unittest.TestCase):
+    class _CompletedProcess:
+        returncode = 0
+
+        def poll(self):
+            return 0
+
+        def wait(self):
+            return 0
+
+    @staticmethod
+    def _stub_setup_git(args):
+        cmd = args[0] if args else ""
+        if cmd in ("init", "fetch"):
+            return b""
+        if cmd == "rev-parse":
+            return (args[2].split("^", 1)[0] + "\n").encode()
+        return None
+
+    def _run_and_assert_rejected(self, expected_reason):
+        h = Harness(self)
+        h.sources.side_effect = (
+            lambda repository, base, head: support.immutable_sources(
+                auto,
+                support.load_config()["limits"],
+                time.monotonic() + 30,
+                repository,
+                base,
+                head,
+            )
+        )
+        h.controller().run(ENV)
+        h.sources.assert_called_once()
+        h.lanes.assert_not_called()
+        receipts = h.receipts()
+        self.assertEqual(len(receipts), 1)
+        self.assertEqual(receipts[0]["conclusion"], "failure")
+        failed = report(receipts[0])
+        self.assertEqual(failed["status"], "SOURCE_BLOCKED_OR_UNKNOWN")
+        self.assertEqual(failed["source_reason"], expected_reason)
+
+    def test_immutable_sources_rejects_nested_control_path(self):
+        original_auto_git = auto.git
+        snapshots = {
+            **SNAPSHOTS,
+            "src/nested/.opencodereview/config.json": ["{}\n"],
+        }
+
+        def fake_run(git_self, repo, *args, **kwargs):
+            out = self._stub_setup_git(args)
+            if out is not None:
+                return out
+            raise AssertionError(f"unexpected git command: {args!r}")
+
+        with patch.object(support.shutil, "which", return_value="/offline/git"), \
+             patch.object(support.SafeGit, "run", new=fake_run), \
+             patch.object(
+                 auto, "collect", return_value=(binding(), DIFF, snapshots)
+             ) as mock_collect:
+            self._run_and_assert_rejected("control_path")
+
+        mock_collect.assert_called_once()
+        self.assertEqual(mock_collect.call_args.args[1:], (BASE, HEAD))
+        self.assertIs(auto.git, original_auto_git)
+
+    def test_immutable_sources_blocks_oversized_raw_diff_as_unknown(self):
+        oversized = support.load_config()["limits"]["git_output_bytes"] + 1
+        original_run = support.SafeGit.run
+        original_auto_git = auto.git
+        observed = {"popen": [], "written": [], "blocked": False, "other": None}
+
+        def fake_popen(command, *args, **kwargs):
+            observed["popen"].append(list(command))
+            stdout = kwargs["stdout"]
+            stdout.write(b"x" * oversized)
+            stdout.flush()
+            observed["written"].append(stdout.tell())
+            return self._CompletedProcess()
+
+        def fake_run(git_self, repo, *args, **kwargs):
+            out = self._stub_setup_git(args)
+            if out is not None:
+                return out
+            if args[:1] == ("merge-base",):
+                return (binding()["base_sha"] + "\n").encode()
+            if args[:1] == ("diff",):
+                try:
+                    return original_run(git_self, repo, *args, **kwargs)
+                except support.Blocked:
+                    observed["blocked"] = True
+                    raise
+                except BaseException as exc:
+                    observed["other"] = exc
+                    raise
+            raise AssertionError(f"unexpected git command: {args!r}")
+
+        with patch.object(support.shutil, "which", return_value="/offline/git"), \
+             patch.object(support.SafeGit, "run", new=fake_run), \
+             patch.object(support.subprocess, "Popen", side_effect=fake_popen):
+            self._run_and_assert_rejected("unknown")
+
+        self.assertEqual(len(observed["popen"]), 1)
+        self.assertIn("diff", observed["popen"][0])
+        self.assertEqual(observed["written"], [oversized])
+        self.assertTrue(observed["blocked"])
+        self.assertIsNone(observed["other"])
+        self.assertIs(auto.git, original_auto_git)
