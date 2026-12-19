@@ -39,6 +39,13 @@ CHECK_STATES = {
 }
 
 
+def receipt_conclusion(*, stale: bool, complete: bool, findings: int, gaps: int) -> str:
+    """Conclude a review receipt, not the independent merge gate."""
+    if stale or not complete:
+        return "failure"
+    return "action_required" if findings or gaps else "success"
+
+
 class ContractError(ValueError):
     """Deliberately carries no input text."""
 

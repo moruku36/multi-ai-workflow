@@ -30,6 +30,7 @@ from review_budget import (  # noqa: F401 (re-exported limits)
     BudgetExceeded, MAX_CUMULATIVE_PAYLOAD_BYTES, MAX_GUIDANCE_REQUEST_BYTES,
     MAX_REQUEST_BYTES, PayloadBudget, effective_attempt_cap)
 import review_admission
+from review_contracts import receipt_conclusion
 from review_lane_worker import supervise
 import review_providers
 import review_response
@@ -713,7 +714,8 @@ def run_review(pr, repository):
         except Exception:
             stale = True  # Moved, closed, retargeted or unreadable: never a success.
         report['status'] = 'STALE' if stale else 'BOTH_RECORDED_NOT_ACCEPTED' if completed else 'INCOMPLETE'
-        conclusion = 'failure' if stale or not completed else 'action_required' if count or gaps else 'success'
+        conclusion = receipt_conclusion(
+            stale=stale, complete=completed, findings=count, gaps=gaps)
         save(output / 'receipt.json', report)
         save(Path(os.environ['RUNNER_TEMP']) / 'dual-review-publish.json', {
             'repository': repository, 'number': number, 'base': base, 'head': head,

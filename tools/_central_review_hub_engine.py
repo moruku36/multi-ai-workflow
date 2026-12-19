@@ -4,84 +4,41 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import http.client
-import json
 import os
 import re
 import time
 import uuid
 
 if __package__:
-    from .review_contracts import job_identity, lane_engines, policy_digest, source_manifest
+    from .review_contracts import (
+        job_identity, lane_engines, policy_digest, receipt_conclusion, source_manifest,
+    )
     from .review_providers import INDEPENDENCE
+    from ._central_review_hub_checks import (  # noqa: F401 (re-exported API)
+        CheckWriteFailure, HttpFailure, check_matches, check_summary, checks,
+        create_check, patch_receipt, readback, write_failure,
+    )
     from ._central_review_hub_support import (
-        ANCHOR,
-        Blocked,
-        HUB,
-        LANES,
-        LEDGER,
-        OWNER,
-        RECEIPT,
-        REPO,
-        current,
-        discover,
-        failed_lane_metadata,
-        json_bytes,
-        object_api,
-        pages,
-        positive,
-        require,
-        sha,
-        stamp,
-        strict_json,
-        token,
-        utc,
+        ANCHOR, Blocked, HUB, LANES, LEDGER, OWNER, RECEIPT, REPO,
+        current, discover, failed_lane_metadata, json_bytes, object_api,
+        pages, positive, require, sha, stamp, strict_json, token, utc,
         validate_config,
     )
 else:
-    from review_contracts import job_identity, lane_engines, policy_digest, source_manifest
+    from review_contracts import (
+        job_identity, lane_engines, policy_digest, receipt_conclusion, source_manifest,
+    )
     from review_providers import INDEPENDENCE
+    from _central_review_hub_checks import (  # noqa: F401 (re-exported API)
+        CheckWriteFailure, HttpFailure, check_matches, check_summary, checks,
+        create_check, patch_receipt, readback, write_failure,
+    )
     from _central_review_hub_support import (
-        ANCHOR,
-        Blocked,
-        HUB,
-        LANES,
-        LEDGER,
-        OWNER,
-        RECEIPT,
-        REPO,
-        current,
-        discover,
-        failed_lane_metadata,
-        json_bytes,
-        object_api,
-        pages,
-        positive,
-        require,
-        sha,
-        stamp,
-        strict_json,
-        token,
-        utc,
+        ANCHOR, Blocked, HUB, LANES, LEDGER, OWNER, RECEIPT, REPO,
+        current, discover, failed_lane_metadata, json_bytes, object_api,
+        pages, positive, require, sha, stamp, strict_json, token, utc,
         validate_config,
     )
-
-
-class HttpFailure(Blocked):
-    """Carries only a coarse numeric status; never body, header or URL."""
-
-    def __init__(self, status):
-        super().__init__()
-        self.status = status
-
-
-class CheckWriteFailure(Blocked):
-    """Fixed-vocabulary check write/readback failure; no data-dependent text."""
-
-    def __init__(self, kind, phase, category, status=None):
-        super().__init__()
-        self.detail = {"kind": kind, "phase": phase, "category": category}
-        if type(status) is int and 100 <= status <= 599:
-            self.detail["http_status"] = status
 
 
 class GitHub:
@@ -137,78 +94,6 @@ class GitHub:
             conn.close()
 
 
-def checks(api, repository, head, name, maximum):
-    return pages(api, f"/repos/{repository}/commits/{head}/check-runs?"
-                 f"check_name={name}&filter=all", "check_runs", maximum)
-
-
-def check_summary(report, maximum):
-    body = json_bytes(report).decode("ascii")
-    # All source-derived strings have gone through plain(); no fence breakers
-    # or mentions survive. Raw source/provider bodies are never included.
-    notice = ""
-    if report.get("status") == "SOURCE_BLOCKED_OR_UNKNOWN":
-        notice = ("\n\nManual review is required; see source_reason in the JSON receipt "
-                  "below. Source snapshots combine full before and after files and are "
-                  "capped at 65536 bytes even for a tiny diff.")
-    summary = ("Partial source-only review; builder independence is not checked here. "
-               "Untrusted finding previews require human resolution. No quality acceptance "
-               "or merge authorization. Unknown outcomes consume reservations."
-               + notice + "\n\n```json\n" + body + "\n```")
-    require(len(summary.encode()) <= maximum)
-    return {"title": "Central review receipt", "summary": summary}
-
-
-def write_failure(kind, phase, error):
-    if isinstance(error, HttpFailure):
-        return CheckWriteFailure(kind, phase, "http_status", error.status)
-    if isinstance(error, (Blocked, json.JSONDecodeError, UnicodeDecodeError)):
-        return CheckWriteFailure(kind, phase, "invalid_response")
-    return CheckWriteFailure(kind, phase, "unavailable")
-
-
-def check_matches(saved, check_id, name, head, identity, status, conclusion, output):
-    """Pure exact readback match; extra GitHub fields (including output) allowed."""
-    if not isinstance(saved, dict):
-        return False
-    saved_output = saved.get("output")
-    if not isinstance(saved_output, dict):
-        return False
-    return (type(saved.get("id")) is int and saved["id"] == check_id
-            and saved.get("name") == name and saved.get("head_sha") == head
-            and saved.get("external_id") == identity and saved.get("status") == status
-            and "conclusion" in saved and saved["conclusion"] == conclusion
-            and saved_output.get("title") == output.get("title")
-            and saved_output.get("summary") == output.get("summary"))
-
-
-def readback(api, kind, repository, check_id, name, head, identity, status,
-             conclusion, output):
-    # Exactly one GET by the already-known ID; never retried.
-    try:
-        saved, more = api("GET", f"/repos/{repository}/check-runs/{check_id}")
-    except Exception as error:
-        raise write_failure(kind, "readback_fetch", error) from None
-    if more is not False or not check_matches(saved, check_id, name, head, identity,
-                                              status, conclusion, output):
-        raise CheckWriteFailure(kind, "readback_validate", "mismatch")
-
-
-def create_check(api, repository, name, head, identity, output, **extra):
-    kind = "ledger" if name == LEDGER else "receipt"
-    payload = {"name": name, "head_sha": head, "external_id": identity,
-               "status": "in_progress", "output": output, **extra}
-    try:
-        created = object_api(api, "POST", f"/repos/{repository}/check-runs", payload)
-        check_id = positive(created.get("id"))
-    except Exception as error:
-        raise write_failure(kind, "post_ack", error) from None
-    # Acknowledgment alone is insufficient: require durable readable state.
-    readback(api, kind, repository, check_id, name, head, identity,
-             payload["status"], payload.get("conclusion"), output)
-    return check_id
-
-
 def validate_one_shot(request, *, controller_revision, now):
     """Legacy read-only proposal validation; never grants execution authority.
 
@@ -234,6 +119,23 @@ def validate_one_shot(request, *, controller_revision, now):
     require(isinstance(request['authorization_evidence_sha256'], str)
             and re.fullmatch(r'[0-9a-f]{64}', request['authorization_evidence_sha256']))
     return dict(request)
+
+
+def _mark_blocked(aggregate):
+    """Report at least one failure without double-counting a failed target."""
+    aggregate["status"] = "BLOCKED_OR_UNKNOWN"
+    aggregate["failed_or_unknown"] = max(1, aggregate["failed_or_unknown"])
+
+
+def _summarize_lanes(lanes, binding):
+    """Fill missing receipt entries in place without replacing recorded outcomes."""
+    for lane in LANES:
+        if lane not in lanes:
+            lanes[lane] = {**binding, "status": "NOT_STARTED"}
+    complete = all(lanes[lane]["status"] == "completed" for lane in LANES)
+    findings = sum(result.get("finding_count", 0) for result in lanes.values())
+    gaps = sum(result.get("gap_count", 0) for result in lanes.values())
+    return complete, findings, gaps
 
 
 class Hub:
@@ -283,8 +185,7 @@ class Hub:
             return self._run_targets(candidates, since, binary, authorization=request,
                                      authorization_deadline=authorization_deadline)
         except Exception:
-            self.aggregate["status"] = "BLOCKED_OR_UNKNOWN"
-            self.aggregate["failed_or_unknown"] = max(1, self.aggregate["failed_or_unknown"])
+            _mark_blocked(self.aggregate)
             return dict(self.aggregate)
 
     def identity(self, repository, number, base, head, report):
@@ -351,12 +252,7 @@ class Hub:
                    "output": check_summary(report, self.limits["target_output_bytes"])}
         if conclusion:
             payload.update(conclusion=conclusion, completed_at=stamp(self.now()))
-        try:
-            object_api(self.api, "PATCH", f"/repos/{repository}/check-runs/{check_id}", payload)
-        except Exception as error:
-            raise write_failure("receipt", "patch_ack", error) from None
-        readback(self.api, "receipt", repository, check_id, RECEIPT, head, identity,
-                 payload["status"], conclusion or None, payload["output"])
+        patch_receipt(self.api, repository, check_id, head, identity, payload)
 
     def run(self, environ=None):
         env = os.environ if environ is None else environ
@@ -371,8 +267,7 @@ class Hub:
             candidates = discover(self.api, self.limits, since)
             return self._run_targets(candidates, since, binary)
         except Exception:
-            self.aggregate["status"] = "BLOCKED_OR_UNKNOWN"
-            self.aggregate["failed_or_unknown"] = max(1, self.aggregate["failed_or_unknown"])
+            _mark_blocked(self.aggregate)
         return dict(self.aggregate)
 
     def _run_targets(self, candidates, since, binary, authorization=None,
@@ -510,11 +405,7 @@ class Hub:
                             outcome = failed_lane_metadata(lane, outcome.get("diagnostics"))
                         report["lanes"][lane] = {**outcome, **binding}
                         self.update_target(repository, check_id, target_identity, head, report)
-                    for lane in LANES:
-                        report["lanes"].setdefault(lane, {**binding, "status": "NOT_STARTED"})
-                    complete = all(report["lanes"][lane]["status"] == "completed" for lane in LANES)
-                    findings = sum(r.get("finding_count", 0) for r in report["lanes"].values())
-                    gaps = sum(r.get("gap_count", 0) for r in report["lanes"].values())
+                    complete, findings, gaps = _summarize_lanes(report["lanes"], binding)
                     try:
                         stale = moved or current(self.api, repository, number, since) != (base, head)
                     except Exception:
@@ -528,8 +419,8 @@ class Hub:
                             pass  # The gate rejects a receipt without its identity.
                     report["status"] = ("STALE_OR_UNVERIFIABLE" if stale else
                                         "BOTH_RECORDED_NOT_ACCEPTED" if complete else "INCOMPLETE")
-                    conclusion = ("failure" if stale or not complete else
-                                  "action_required" if findings or gaps else "success")
+                    conclusion = receipt_conclusion(
+                        stale=stale, complete=complete, findings=findings, gaps=gaps)
                     self.update_target(repository, check_id, target_identity, head, report, conclusion)
                     failed = stale or not complete
                     self.aggregate["failed_or_unknown"] += int(failed)
@@ -537,8 +428,7 @@ class Hub:
                     any_failure |= failed
             self.aggregate["status"] = "BLOCKED_OR_UNKNOWN" if any_failure else "COMPLETE"
         except Exception as error:
-            self.aggregate["status"] = "BLOCKED_OR_UNKNOWN"
-            self.aggregate["failed_or_unknown"] = max(1, self.aggregate["failed_or_unknown"])
+            _mark_blocked(self.aggregate)
             if isinstance(error, CheckWriteFailure):
                 result = dict(self.aggregate)
                 result["check_write_failure"] = dict(error.detail)
