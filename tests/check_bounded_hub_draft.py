@@ -50,3 +50,10 @@ class BoundedDraft(unittest.TestCase):
                       {'lane_attempt_limits': {'alibaba': 9, 'cloudflare': 1}}):
             with self.assertRaises(hub.Blocked):
                 hub.validate_one_shot({**request, **delta}, controller_revision='c' * 40, now=now)
+
+
+def load_tests(loader, tests, pattern):
+    import check_review_webhook_ingress
+
+    tests.addTests(loader.loadTestsFromModule(check_review_webhook_ingress))
+    return tests
