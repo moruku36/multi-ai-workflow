@@ -138,6 +138,28 @@ def _summarize_lanes(lanes, binding):
     return complete, findings, gaps
 
 
+def _ledger_entry(row, day):
+    """Validate one ledger row against UTC day and return (external, today_inc, run_id)."""
+    require(row.get("name") == LEDGER and row.get("head_sha") == ANCHOR)
+    external = row.get("external_id")
+    require(isinstance(external, str) and re.fullmatch(r"central-v1:[0-9a-f]{64}", external))
+    started = utc(row.get("started_at"))
+    meta = strict_json(row["output"]["summary"])
+    require(isinstance(meta, dict) and set(meta) == {
+        "schema_version", "run_id", "reserved_at", "identity_hash", "consumed",
+        "state", "refunds", "retries"})
+    require(type(meta["schema_version"]) is int and meta["schema_version"] == 1
+            and meta["consumed"] is True and meta["refunds"] is False
+            and meta["retries"] is False and meta["state"] == "RESERVED_OUTCOME_UNKNOWN"
+            and isinstance(meta["run_id"], str) and re.fullmatch(r"[0-9a-f]{32}", meta["run_id"])
+            and external == "central-v1:" + meta["identity_hash"])
+    reserved = utc(meta["reserved_at"])
+    started_day, reserved_day = started.date(), reserved.date()
+    # Count across a midnight boundary conservatively on either date.
+    require(started_day <= day and reserved_day <= day)
+    return external, int(started_day == day or reserved_day == day), meta["run_id"]
+
+
 class Hub:
     """The injected seams never replace production lanes with synthetic success."""
 
@@ -220,24 +242,9 @@ class Hub:
         identities, today, current_run = set(), 0, 0
         day = self.now().date()
         for row in rows:
-            require(row.get("name") == LEDGER and row.get("head_sha") == ANCHOR)
-            external = row.get("external_id")
-            require(isinstance(external, str) and re.fullmatch(r"central-v1:[0-9a-f]{64}", external))
-            started = utc(row.get("started_at"))
-            meta = strict_json(row["output"]["summary"])
-            require(isinstance(meta, dict) and set(meta) == {
-                "schema_version", "run_id", "reserved_at", "identity_hash", "consumed",
-                "state", "refunds", "retries"})
-            require(type(meta["schema_version"]) is int and meta["schema_version"] == 1
-                    and meta["consumed"] is True and meta["refunds"] is False
-                    and meta["retries"] is False and meta["state"] == "RESERVED_OUTCOME_UNKNOWN"
-                    and isinstance(meta["run_id"], str) and re.fullmatch(r"[0-9a-f]{32}", meta["run_id"])
-                    and external == "central-v1:" + meta["identity_hash"])
-            reserved = utc(meta["reserved_at"])
-            # Count across a midnight boundary conservatively on either date.
-            require(started.date() <= day and reserved.date() <= day)
-            today += int(day in (started.date(), reserved.date()))
-            current_run += int(meta["run_id"] == self.run_id)
+            external, today_inc, run_id = _ledger_entry(row, day)
+            today += today_inc
+            current_run += int(run_id == self.run_id)
             identities.add(external)
         return identities, today, current_run
 
