@@ -1,26 +1,13 @@
 """Observation-only GitHub pull_request webhook ingress and poll reconciliation.
 
-Operational contract and limits:
-- One immutable RepositoryBinding per SQLite database file.
-- Callers must ensure a trusted, preprovisioned private directory on
-  Linux/macOS, hard links, and database continuity; owner, permissions, and
-  symlink targets are not checked.
-- The constructor initializes an absent file via a private same-directory
-  temporary database and an atomic no-overwrite hard link, so new instances
-  cannot distinguish database loss from first use.
-- Later operations on the same instance do not create a missing database.
-- Validation checks the four required table names and a single matching
-  binding row; missing tables or binding are refused without repair, and
-  full schema, row, or history integrity checks are not performed.
-- No network I/O, HTTP server, credential reading, logging, review execution,
-  queueing, leasing, approval, or reservation writing.
-- Every queried observation (including observed_match) is historical observation
-  only, never authorization; observed_match may come solely from poll
-  reconciliation and is not post-delivery confirmation.
-- Poll reconciliation is a narrow trusted input contract: the caller is
-  responsible for complete inventory, non-fork/public/default checks, creation
-  and update cutoffs, current base/head tips, registration, and ledger/target
-  reads. Webhooks never shortcut poll eligibility.
+Limits:
+- One immutable RepositoryBinding per SQLite DB file.
+- Caller provides a trusted, preprovisioned private Linux/macOS dir, hard links, and DB continuity; owner, permissions, and symlink targets are unchecked.
+- Init creates absent DB via private same-dir temp DB + atomic no-overwrite hard link (new instances cannot distinguish DB loss from first use); later ops do not recreate a missing DB.
+- Checks only the 4 required table names and 1 matching binding row (refuses missing without repair); no full schema, row, or history integrity checks.
+- No network/HTTP, credential reads, logging, review execution, queueing, leasing, approval, or reservation writes.
+- Observations (including observed_match) are historical only, never authorization; observed_match may come solely from poll reconciliation, not post-delivery confirmation.
+- Trusted poll input contract: caller ensures complete inventory, non-fork/public/default checks, creation/update cutoffs, current base/head tips, registration, and ledger/target reads; webhooks never shortcut poll eligibility.
 """
 
 from __future__ import annotations
@@ -100,10 +87,7 @@ def _require_hex40(value: object, field: str) -> str:
 
 
 def _require_full_name(value: object) -> str:
-    if type(value) is not str or len(value) > 200 or not _FULL_NAME_RE.fullmatch(value):
-        raise ValidationError("invalid full_name")
-    owner, repo = value.split("/", 1)
-    if owner in (".", "..") or repo in (".", ".."):
+    if type(value) is not str or len(value) > 200 or not _FULL_NAME_RE.fullmatch(value) or any(p in (".", "..") for p in value.split("/", 1)):
         raise ValidationError("invalid full_name")
     return value
 
@@ -138,21 +122,40 @@ def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return obj
 
 
+def _require_bool(value: object, field: str) -> bool:
+    if type(value) is not bool:
+        raise ValidationError(f"invalid {field}")
+    return value
+
+
+def _require_bools(flags: dict[str, object]) -> None:
+    for name, val in flags.items():
+        _require_bool(val, name)
+
+
+def admit(envelope: bool, signed: bool, document: bool, registered: bool, consistent: bool) -> bool:
+    _require_bools(locals())
+    return envelope and signed and document and registered and consistent
+
+
 def decide_receipt(existing: bool, conflict: bool, same_digest: bool) -> str:
-    """Pure receipt dedup decision mirrored in Receipt.lean."""
-    if (
-        type(existing) is not bool
-        or type(conflict) is not bool
-        or type(same_digest) is not bool
-    ):
-        raise ValidationError("receipt decision inputs must be bool")
-    if conflict:
+    _require_bools(locals())
+    if conflict or (existing and not same_digest):
         return RECEIPT_QUARANTINE
-    if not existing:
-        return RECEIPT_ACCEPT_NEW
-    if same_digest:
-        return RECEIPT_DUPLICATE_NOOP
-    return RECEIPT_QUARANTINE
+    return RECEIPT_DUPLICATE_NOOP if existing else RECEIPT_ACCEPT_NEW
+
+
+def suppressed(prior: bool, central: bool, target: bool) -> bool:
+    _require_bools(locals())
+    return prior or central or target
+
+
+def consume(pair: bool, absent: bool, eligible: bool, central: bool, target: bool) -> str:
+    _require_bools(locals())
+    seen = suppressed(False, central, target)
+    if pair:
+        return "write" if seen else "keep"
+    return "keep" if absent and not eligible and not seen else "reject"
 
 
 def compute_pair_keys(
@@ -495,147 +498,91 @@ class ReviewWebhookIngress:
             self._verify_binding(conn)
 
     def ingest_webhook(
-        self,
-        *,
-        event: str,
-        delivery_id: str,
-        signature: str,
-        raw_body: bytes,
-        secret: bytes,
-        received_at: int | None = None,
+        self, *, event: str, delivery_id: str, signature: str, raw_body: bytes, secret: bytes, received_at: int | None = None,
     ) -> WebhookReceiptResult:
-        if type(secret) is not bytes or len(secret) < MIN_SECRET_BYTES:
-            raise ValidationError("invalid secret")
-        if type(raw_body) is not bytes or not (1 <= len(raw_body) <= MAX_PAYLOAD_BYTES):
-            raise ValidationError("invalid payload size")
-        if type(event) is not str or event != "pull_request":
-            raise ValidationError("unsupported event")
-        if type(delivery_id) is not str or not _UUID_RE.fullmatch(delivery_id):
-            raise ValidationError("invalid delivery_id")
-        if type(signature) is not str or not _SIG_RE.fullmatch(signature):
-            raise ValidationError("invalid signature")
-        ts = int(time.time()) if received_at is None else _require_pos_int(received_at, "received_at")
-
+        envelope = (
+            type(secret) is bytes and len(secret) >= MIN_SECRET_BYTES
+            and type(raw_body) is bytes and 1 <= len(raw_body) <= MAX_PAYLOAD_BYTES
+            and type(event) is str and event == "pull_request"
+            and type(delivery_id) is str and bool(_UUID_RE.fullmatch(delivery_id))
+            and type(signature) is str and bool(_SIG_RE.fullmatch(signature))
+            and (received_at is None or (type(received_at) is int and 1 <= received_at <= MAX_SQLITE_INT))
+        )
+        if not admit(envelope, True, True, True, True):
+            raise ValidationError("invalid envelope")
+        ts = int(time.time()) if received_at is None else received_at
         expected_sig = "sha256=" + hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(signature, expected_sig):
+        signed = hmac.compare_digest(signature, expected_sig)
+        if not admit(envelope, signed, True, True, True):
             raise ValidationError("signature verification failed")
 
+        document = registered = consistent = False
         try:
-            payload = json.loads(
-                raw_body.decode("utf-8"),
-                parse_constant=_reject_json_constant,
-                object_pairs_hook=_no_duplicate_keys,
+            p = json.loads(raw_body.decode("utf-8"), parse_constant=_reject_json_constant, object_pairs_hook=_no_duplicate_keys)
+            if not isinstance(p, dict):
+                raise ValidationError
+            action = p.get("action")
+            inst, repo, pr = p.get("installation"), p.get("repository"), p.get("pull_request")
+            if type(action) is not str or action not in ALLOWED_PR_ACTIONS or not all(isinstance(x, dict) for x in (inst, repo, pr)):
+                raise ValidationError
+            base, head = pr.get("base"), pr.get("head")
+            if not (isinstance(base, dict) and isinstance(head, dict)) or not isinstance(base_repo := base.get("repo"), dict):
+                raise ValidationError
+            ids = (
+                _require_pos_int(inst.get("id"), "installation.id"),
+                _require_pos_int(repo.get("id"), "repository.id"),
+                _require_full_name(repo.get("full_name")),
+                _require_pos_int(base_repo.get("id"), "base.repo.id"),
+                _require_full_name(base_repo.get("full_name")),
             )
-        except ValidationError:
-            raise
-        except (UnicodeDecodeError, ValueError, RecursionError):
-            raise ValidationError("invalid json payload") from None
+            pr_num = _require_pos_int(p.get("number"), "number")
+            nested_pr = _require_pos_int(pr.get("number"), "pull_request.number")
+            base_sha = _require_hex40(base.get("sha"), "base.sha")
+            head_sha = _require_hex40(head.get("sha"), "head.sha")
+            document = True
+            b = self._binding
+            registered = ids == (b.installation_id, b.repository_id, b.full_name, b.repository_id, b.full_name)
+            consistent = nested_pr == pr_num
+        except (ValidationError, UnicodeDecodeError, ValueError, RecursionError):
+            pass
 
-        if not isinstance(payload, dict):
-            raise ValidationError("payload must be object")
-
-        action = payload.get("action")
-        if type(action) is not str or action not in ALLOWED_PR_ACTIONS:
-            raise ValidationError("unsupported action")
-
-        installation = payload.get("installation")
-        repo = payload.get("repository")
-        pr = payload.get("pull_request")
-        if not (isinstance(installation, dict) and isinstance(repo, dict) and isinstance(pr, dict)):
-            raise ValidationError("missing required objects")
-
-        inst_id = _require_pos_int(installation.get("id"), "installation.id")
-        repo_id = _require_pos_int(repo.get("id"), "repository.id")
-        repo_name = _require_full_name(repo.get("full_name"))
-        pr_num = _require_pos_int(payload.get("number"), "number")
-        if _require_pos_int(pr.get("number"), "pull_request.number") != pr_num:
-            raise ValidationError("pull request number mismatch")
-
-        base = pr.get("base")
-        head = pr.get("head")
-        if not (isinstance(base, dict) and isinstance(head, dict)):
-            raise ValidationError("missing base or head")
-        base_repo = base.get("repo")
-        if not isinstance(base_repo, dict):
-            raise ValidationError("missing base.repo")
-        base_repo_id = _require_pos_int(base_repo.get("id"), "base.repo.id")
-        base_repo_name = _require_full_name(base_repo.get("full_name"))
-        base_sha = _require_hex40(base.get("sha"), "base.sha")
-        head_sha = _require_hex40(head.get("sha"), "head.sha")
-
-        b = self._binding
-        if (
-            inst_id != b.installation_id
-            or repo_id != b.repository_id
-            or repo_name != b.full_name
-            or base_repo_id != b.repository_id
-            or base_repo_name != b.full_name
-        ):
-            raise BindingMismatchError("webhook binding mismatch")
+        if not admit(envelope, signed, document, registered, consistent):
+            if document and consistent and not registered:
+                raise BindingMismatchError("webhook binding mismatch")
+            raise ValidationError("pull request number mismatch" if document and not consistent else "invalid payload")
 
         payload_digest = hashlib.sha256(raw_body).hexdigest()
-
         with self._write_tx() as conn:
             self._verify_binding(conn)
             row = conn.execute(
-                "SELECT first_seen_at, payload_digest, pr_number, base_sha, head_sha, action, conflicted "
+                "SELECT pr_number, base_sha, head_sha, action, first_seen_at, payload_digest, conflicted "
                 "FROM deliveries WHERE delivery_id = ?",
                 (delivery_id,),
             ).fetchone()
-            if row is None:
-                decision = decide_receipt(False, False, False)
+            decision = decide_receipt(row is not None, bool(row[6]) if row else False, row[5] == payload_digest if row else False)
+            if decision == RECEIPT_ACCEPT_NEW:
+                rec = (pr_num, base_sha, head_sha, action, ts, payload_digest, False)
                 conn.execute(
-                    "INSERT INTO deliveries (delivery_id, first_seen_at, payload_digest, pr_number, "
-                    "base_sha, head_sha, action, conflicted) VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
-                    (delivery_id, ts, payload_digest, pr_num, base_sha, head_sha, action),
-                )
-                r_ts, r_dig, r_pr, r_base, r_head, r_act, r_conf = (
-                    ts,
-                    payload_digest,
-                    pr_num,
-                    base_sha,
-                    head_sha,
-                    action,
-                    False,
+                    "INSERT INTO deliveries (delivery_id, pr_number, base_sha, head_sha, "
+                    "action, first_seen_at, payload_digest, conflicted) VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+                    (delivery_id, *rec[:6]),
                 )
             else:
-                r_ts, r_dig, r_pr, r_base, r_head, r_act, r_conf_i = row
-                r_conf = bool(r_conf_i)
-                same = hmac.compare_digest(r_dig, payload_digest)
-                decision = decide_receipt(True, r_conf, same)
-                if decision == RECEIPT_QUARANTINE and not r_conf:
-                    conn.execute(
-                        "UPDATE deliveries SET conflicted = 1 WHERE delivery_id = ?",
-                        (delivery_id,),
-                    )
-                    r_conf = True
+                if decision != RECEIPT_DUPLICATE_NOOP:
+                    conn.execute("UPDATE deliveries SET conflicted = 1 WHERE delivery_id = ?", (delivery_id,))
+                rec = (*row[:6], decision != RECEIPT_DUPLICATE_NOOP or bool(row[6]))
 
+        r_pr, r_base, r_head, r_act, r_ts, r_dig, r_conf = rec
         central_key, target_key = compute_pair_keys(self._binding.full_name, r_base, r_head)
         return WebhookReceiptResult(
-            decision=decision,
-            delivery_id=delivery_id,
-            pr_number=r_pr,
-            base_sha=r_base,
-            head_sha=r_head,
-            action=r_act,
-            first_seen_at=r_ts,
-            payload_digest=r_dig,
-            conflicted=r_conf,
-            central_key=central_key,
-            target_key=target_key,
+            decision=decision, delivery_id=delivery_id, pr_number=r_pr, base_sha=r_base, head_sha=r_head,
+            action=r_act, first_seen_at=r_ts, payload_digest=r_dig, conflicted=r_conf,
+            central_key=central_key, target_key=target_key,
         )
 
     def record_poll(
-        self,
-        *,
-        binding: RepositoryBinding,
-        pr_number: int,
-        snapshot_generation: int,
-        disposition: str,
-        base_sha: str | None,
-        head_sha: str | None,
-        central_seen: bool | None,
-        target_seen: bool | None,
+        self, *, binding: RepositoryBinding, pr_number: int, snapshot_generation: int, disposition: str,
+        base_sha: str | None, head_sha: str | None, central_seen: bool | None, target_seen: bool | None,
         observed_at: int | None = None,
     ) -> PollRecordResult:
         if not isinstance(binding, RepositoryBinding) or binding != self._binding:
@@ -644,26 +591,28 @@ class ReviewWebhookIngress:
         gen = _require_pos_int(snapshot_generation, "snapshot_generation")
         if type(disposition) is not str or disposition not in POLL_DISPOSITIONS:
             raise ValidationError("invalid disposition")
-        for name, flag in (("central_seen", central_seen), ("target_seen", target_seen)):
-            if flag is not None and type(flag) is not bool:
-                raise ValidationError(f"invalid {name}")
-        if base_sha is None and head_sha is None:
-            if disposition == "eligible":
-                raise ValidationError("eligible poll requires base_sha and head_sha")
-            if central_seen is True or target_seen is True:
-                raise ValidationError("consumed poll requires base_sha and head_sha")
-        else:
+        if central_seen is not None:
+            _require_bool(central_seen, "central_seen")
+        if target_seen is not None:
+            _require_bool(target_seen, "target_seen")
+        if base_sha is not None:
             base_sha = _require_hex40(base_sha, "base_sha")
+        if head_sha is not None:
             head_sha = _require_hex40(head_sha, "head_sha")
+        c_seen, t_seen = central_seen is True, target_seen is True
+        action = consume(
+            base_sha is not None and head_sha is not None,
+            base_sha is None and head_sha is None,
+            disposition == "eligible", c_seen, t_seen,
+        )
+        if action == "reject":
+            raise ValidationError("invalid poll consumption state")
         ts = int(time.time()) if observed_at is None else _require_pos_int(observed_at, "observed_at")
-        c_db = None if central_seen is None else int(central_seen)
-        t_db = None if target_seen is None else int(target_seen)
+        c_db, t_db = (None if f is None else int(f) for f in (central_seen, target_seen))
 
         with self._write_tx() as conn:
             self._verify_binding(conn)
-            if base_sha is not None and head_sha is not None and (
-                central_seen is True or target_seen is True
-            ):
+            if action == "write" and base_sha is not None and head_sha is not None:
                 c_key, t_key = compute_pair_keys(self._binding.full_name, base_sha, head_sha)
                 conn.execute(
                     "INSERT INTO consumed_pairs (base_sha, head_sha, central_key, target_key, "
@@ -671,9 +620,8 @@ class ReviewWebhookIngress:
                     "ON CONFLICT(base_sha, head_sha) DO UPDATE SET "
                     "seen_central = MAX(seen_central, excluded.seen_central), "
                     "seen_target = MAX(seen_target, excluded.seen_target)",
-                    (base_sha, head_sha, c_key, t_key, ts, int(central_seen is True), int(target_seen is True)),
+                    (base_sha, head_sha, c_key, t_key, ts, int(c_seen), int(t_seen)),
                 )
-
             row = conn.execute(
                 "SELECT snapshot_generation, disposition, base_sha, head_sha, "
                 "central_seen, target_seen, conflicted FROM latest_polls WHERE pr_number = ?",
@@ -686,61 +634,22 @@ class ReviewWebhookIngress:
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
                     (pr_num, gen, ts, disposition, base_sha, head_sha, c_db, t_db),
                 )
-                outcome, r_gen, r_disp, r_base, r_head, r_conf = (
-                    "updated",
-                    gen,
-                    disposition,
-                    base_sha,
-                    head_sha,
-                    False,
-                )
-            elif gen < row[0]:
-                outcome, r_gen, r_disp, r_base, r_head, r_conf = (
-                    "ignored_stale",
-                    row[0],
-                    row[1],
-                    row[2],
-                    row[3],
-                    bool(row[6]),
-                )
+                outcome, r_gen, r_disp, r_base, r_head, r_conf = "updated", gen, disposition, base_sha, head_sha, False
             else:
-                same_data = (row[1], row[2], row[3], row[4], row[5]) == (
-                    disposition,
-                    base_sha,
-                    head_sha,
-                    c_db,
-                    t_db,
-                )
-                if same_data and not row[6]:
+                r_gen, r_disp, r_base, r_head = row[:4]
+                if gen < r_gen:
+                    outcome, r_conf = "ignored_stale", bool(row[6])
+                elif not row[6] and row[1:6] == (disposition, base_sha, head_sha, c_db, t_db):
                     outcome, r_conf = "duplicate_noop", False
                 else:
                     if not row[6]:
-                        conn.execute(
-                            "UPDATE latest_polls SET conflicted = 1 WHERE pr_number = ?",
-                            (pr_num,),
-                        )
+                        conn.execute("UPDATE latest_polls SET conflicted = 1 WHERE pr_number = ?", (pr_num,))
                     outcome, r_conf = "quarantined", True
-                r_gen, r_disp, r_base, r_head = row[0], row[1], row[2], row[3]
-
-            suppressed = False
-            if r_base is not None and r_head is not None:
-                suppressed = (
-                    conn.execute(
-                        "SELECT 1 FROM consumed_pairs WHERE base_sha = ? AND head_sha = ?",
-                        (r_base, r_head),
-                    ).fetchone()
-                    is not None
-                )
+            is_suppressed, _, _ = self._consumed_state(conn, r_base, r_head)
 
         return PollRecordResult(
-            outcome=outcome,
-            pr_number=pr_num,
-            snapshot_generation=r_gen,
-            disposition=r_disp,
-            base_sha=r_base,
-            head_sha=r_head,
-            conflicted=r_conf,
-            suppressed=suppressed,
+            outcome=outcome, pr_number=pr_num, snapshot_generation=r_gen, disposition=r_disp,
+            base_sha=r_base, head_sha=r_head, conflicted=r_conf, suppressed=is_suppressed,
         )
 
     def get_latest_poll(self, pr_number: int) -> PollSnapshot | None:
@@ -766,6 +675,21 @@ class ReviewWebhookIngress:
                 conflicted=bool(row[7]),
             )
 
+    def _consumed_state(
+        self, conn: sqlite3.Connection, base_sha: str | None, head_sha: str | None
+    ) -> tuple[bool, bool, bool]:
+        c_row = (
+            conn.execute(
+                "SELECT seen_central, seen_target FROM consumed_pairs WHERE base_sha = ? AND head_sha = ?",
+                (base_sha, head_sha),
+            ).fetchone()
+            if base_sha is not None and head_sha is not None
+            else None
+        )
+        prior = c_row is not None
+        seen_c, seen_t = (bool(c_row[0]), bool(c_row[1])) if prior else (False, False)
+        return suppressed(prior, seen_c, seen_t), seen_c, seen_t
+
     def _build_observation(
         self, conn: sqlite3.Connection, pr_number: int, base_sha: str, head_sha: str
     ) -> PairObservation | None:
@@ -779,70 +703,45 @@ class ReviewWebhookIngress:
             "central_seen, target_seen, conflicted FROM latest_polls WHERE pr_number = ?",
             (pr_number,),
         ).fetchone()
-        if not d_rows and (p_row is None or (p_row[3], p_row[4]) != (base_sha, head_sha)):
+        if not d_rows and (p_row is None or p_row[3:5] != (base_sha, head_sha)):
             return None
-        c_row = conn.execute(
-            "SELECT seen_central, seen_target FROM consumed_pairs WHERE base_sha = ? AND head_sha = ?",
-            (base_sha, head_sha),
-        ).fetchone()
 
         delivery_ids = tuple(r[0] for r in d_rows)
-        first_receipt_at = min((r[1] for r in d_rows), default=None)
         has_conflicted_receipt = any(bool(r[2]) for r in d_rows)
-        poll_gen = p_row[0] if p_row else None
-        poll_obs = p_row[1] if p_row else None
-        poll_disp = p_row[2] if p_row else None
-        poll_base = p_row[3] if p_row else None
-        poll_head = p_row[4] if p_row else None
-        poll_c = None if (p_row is None or p_row[5] is None) else bool(p_row[5])
-        poll_t = None if (p_row is None or p_row[6] is None) else bool(p_row[6])
-        poll_conf = bool(p_row[7]) if p_row else False
-        suppressed = c_row is not None
-        seen_central = bool(c_row[0]) if c_row else False
-        seen_target = bool(c_row[1]) if c_row else False
+        poll_gen, poll_obs, poll_disp, poll_base, poll_head, raw_c, raw_t, raw_conf = p_row or (None,) * 7 + (0,)
+        poll_conf = bool(raw_conf)
+        is_suppressed, seen_central, seen_target = self._consumed_state(conn, base_sha, head_sha)
 
         if has_conflicted_receipt or poll_conf:
             status = "quarantined"
-        elif suppressed:
+        elif is_suppressed:
             status = "suppressed"
         elif p_row is None:
             status = "pending"
         elif poll_disp == "incomplete":
             status = "incomplete"
-        elif poll_base is not None and (poll_base != base_sha or poll_head != head_sha):
+        elif poll_base is not None and (poll_base, poll_head) != (base_sha, head_sha):
             status = "stale"
         elif poll_disp in ("closed", "draft", "excluded"):
             status = poll_disp
-        elif poll_c is not False or poll_t is not False:
+        elif raw_c != 0 or raw_t != 0:
             status = "incomplete"
         else:
             status = "observed_match"
 
         central_key, target_key = compute_pair_keys(self._binding.full_name, base_sha, head_sha)
         return PairObservation(
-            pr_number=pr_number,
-            base_sha=base_sha,
-            head_sha=head_sha,
-            central_key=central_key,
-            target_key=target_key,
-            status=status,
-            delivery_ids=delivery_ids,
-            receipt_count=len(delivery_ids),
-            first_receipt_at=first_receipt_at,
-            has_conflicted_receipt=has_conflicted_receipt,
-            poll_generation=poll_gen,
-            poll_disposition=poll_disp,
-            poll_observed_at=poll_obs,
-            poll_conflicted=poll_conf,
-            suppressed=suppressed,
-            seen_central=seen_central,
-            seen_target=seen_target,
+            pr_number=pr_number, base_sha=base_sha, head_sha=head_sha,
+            central_key=central_key, target_key=target_key, status=status,
+            delivery_ids=delivery_ids, receipt_count=len(delivery_ids),
+            first_receipt_at=min((r[1] for r in d_rows), default=None),
+            has_conflicted_receipt=has_conflicted_receipt, poll_generation=poll_gen,
+            poll_disposition=poll_disp, poll_observed_at=poll_obs, poll_conflicted=poll_conf,
+            suppressed=is_suppressed, seen_central=seen_central, seen_target=seen_target,
             observation_only=True,
         )
 
-    def get_observation(
-        self, pr_number: int, base_sha: str, head_sha: str
-    ) -> PairObservation | None:
+    def get_observation(self, pr_number: int, base_sha: str, head_sha: str) -> PairObservation | None:
         pr_num = _require_pos_int(pr_number, "pr_number")
         base = _require_hex40(base_sha, "base_sha")
         head = _require_hex40(head_sha, "head_sha")
