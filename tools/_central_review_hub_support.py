@@ -180,23 +180,28 @@ def eligible_repo(repo):
 
 
 def eligible_pr(pr, repository, default, since):
+    return _eligible_updated_at(pr, repository, default, since) is not None
+
+
+def _eligible_updated_at(pr, repository, default, since):
+    """Return the validated sort key for this PR snapshot, or None if ineligible."""
     require(isinstance(pr, dict) and type(pr.get("draft")) is bool)
     positive(pr.get("number"))
     updated = utc(pr.get("updated_at"))
     if pr.get("state") != "open" or pr["draft"] or updated <= since:
-        return False
+        return None
     base, head = pr.get("base"), pr.get("head")
     require(isinstance(base, dict) and isinstance(head, dict))
     base_repo, head_repo = base.get("repo"), head.get("repo")
     if head_repo is None:  # Deleted fork/head repository.
-        return False
+        return None
     require(isinstance(base_repo, dict) and isinstance(head_repo, dict))
     if (base_repo.get("full_name") != repository or base.get("ref") != default
             or head_repo.get("full_name") != repository or head_repo.get("fork") is not False):
-        return False
+        return None
     sha(base.get("sha"))
     sha(head.get("sha"))
-    return True
+    return updated
 
 
 def open_pulls(api, repository, limits):
@@ -236,8 +241,9 @@ def discover(api, limits, since):
         for pr in open_pulls(api, repository, limits):
             # A comment can advance updated_at on a pre-activation PR.
             # Recurring discovery starts with PRs opened after the cutoff.
-            if eligible_pr(pr, repository, default, since) and utc(pr["created_at"]) > since:
-                candidates.append((utc(pr["updated_at"]), repository, pr["number"],
+            updated = _eligible_updated_at(pr, repository, default, since)
+            if updated is not None and utc(pr["created_at"]) > since:
+                candidates.append((updated, repository, pr["number"],
                                    pr["base"]["sha"], pr["head"]["sha"]))
     # Finish ALL bounded discovery before any reservation or paid lane.
     return sorted(candidates)
