@@ -81,67 +81,242 @@ def policy_observations():
             "scope": "fixed worktree files; observations confer no authority"}
 
 
+_saved_dont_write_bytecode = sys.dont_write_bytecode
+sys.dont_write_bytecode = True
+try:
+    import review_admission
+finally:
+    sys.dont_write_bytecode = _saved_dont_write_bytecode
+    del _saved_dont_write_bytecode
+
+GIT_BLOCKERS = frozenset({"git_deadline", "git_output_cap", "git_failed"})
+SNAPSHOT_BLOCKERS = GIT_BLOCKERS | frozenset({
+    "non_regular_blob", "snapshot_metadata_invalid", "snapshot_incomplete",
+    "measurement_unknown",
+})
+FIXED_BLOCKERS = SNAPSHOT_BLOCKERS | frozenset({
+    "invalid_commit", "invalid_merge_base", "empty_diff", "path_cap",
+    "diff_cap", "binary_diff", "unsupported_blob", "snapshot_cap",
+    "control_path", "invalid_path",
+})
+LS_TREE_HEADER = re.compile(
+    rb"([0-7]{6}) (blob|tree|commit|tag) ([0-9a-f]{40}) +([0-9]+|-)"
+)
+MAX_SIZE_DIGITS = 20
+
+
+def snapshot_reason(total, largest):
+    if (type(total) is not int or type(largest) is not int
+            or total < 0 or largest < 0 or largest > total):
+        return "incomplete"
+    if largest > MAX_SOURCE:
+        return "pair_over"
+    if total > MAX_SOURCE:
+        return "aggregate_only"
+    return "within"
+
+
+def _blocked_code(error, allowed):
+    if isinstance(error, Blocked) and len(error.args) == 1:
+        code = error.args[0]
+        if type(code) is str and code in allowed:
+            return code
+    return "measurement_unknown"
+
+
+def _add_blocker(report, code):
+    fixed = code if type(code) is str and code in FIXED_BLOCKERS else "measurement_unknown"
+    if fixed not in report["blockers"]:
+        report["blockers"].append(fixed)
+
+
+def _is_valid_git_path(path):
+    if not path or path.startswith("/") or "\\" in path:
+        return False
+    return all(part.lower() not in ("", ".", "..", ".git") for part in path.split("/"))
+
+
+def _check_control_paths(report, decoded_paths):
+    if not decoded_paths:
+        return
+    try:
+        review_admission.reject_control_paths(decoded_paths)
+    except Exception as error:
+        code = review_admission.source_reason(error)
+        _add_blocker(report, code if code == "control_path" else "measurement_unknown")
+
+
+def _parse_name_list(names, report):
+    if not isinstance(names, bytes):
+        _add_blocker(report, "invalid_path")
+        return None
+    if names == b"":
+        report["paths"] = 0
+        _add_blocker(report, "empty_diff")
+        return None
+    truncated = not names.endswith(b"\0")
+    raw_paths = (names[:-1] if not truncated else names).split(b"\0")
+    has_empty = any(raw == b"" for raw in raw_paths)
+    non_empty = [raw for raw in raw_paths if raw]
+    has_dup = len(set(non_empty)) != len(non_empty)
+    decoded_for_control = []
+    valid_paths = []
+    all_valid = not truncated and not has_empty and not has_dup
+    for raw in non_empty:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeError:
+            all_valid = False
+            continue
+        decoded_for_control.append(text)
+        if _is_valid_git_path(text):
+            valid_paths.append(text)
+        else:
+            all_valid = False
+    _check_control_paths(report, decoded_for_control)
+    if not truncated and not has_empty and not has_dup:
+        report["paths"] = len(raw_paths)
+    if not all_valid:
+        _add_blocker(report, "invalid_path")
+    if len(set(non_empty)) > MAX_PATHS:
+        _add_blocker(report, "path_cap")
+        return None
+    return valid_paths if all_valid else None
+
+
+def _ls_tree_size(ref, path, deadline):
+    try:
+        entry = git("ls-tree", "-l", "-z", ref, "--", ":(literal)" + path, deadline=deadline)
+    except Exception as error:
+        raise Blocked(_blocked_code(error, GIT_BLOCKERS)) from None
+    if not isinstance(entry, bytes):
+        raise Blocked("snapshot_metadata_invalid")
+    if entry == b"":
+        return None
+    if not entry.endswith(b"\0") or entry.count(b"\0") != 1:
+        raise Blocked("snapshot_metadata_invalid")
+    record = entry[:-1]
+    if b"\t" not in record:
+        raise Blocked("snapshot_metadata_invalid")
+    header, raw_name = record.split(b"\t", 1)
+    if raw_name != path.encode("utf-8"):
+        raise Blocked("snapshot_metadata_invalid")
+    match = LS_TREE_HEADER.fullmatch(header)
+    if not match:
+        raise Blocked("snapshot_metadata_invalid")
+    mode, obj_type, _oid, size_raw = match.groups()
+    if mode != b"100644" or obj_type != b"blob":
+        raise Blocked("non_regular_blob")
+    if size_raw == b"-" or len(size_raw) > MAX_SIZE_DIGITS:
+        raise Blocked("snapshot_metadata_invalid")
+    return int(size_raw)
+
+
 def measure():
     deadline = time.monotonic() + 30
     report = {"status": "BLOCKED", "blockers": [], "diff_bytes": None,
               "paths": None, "before_after_blob_bytes": None,
+              "max_pair_bytes": None, "snapshot_reason": "incomplete",
               "caps": {"paths": MAX_PATHS, "diff_bytes": MAX_SOURCE,
                        "before_after_blob_bytes": MAX_SOURCE},
               "scope": "local origin/main merge-base to HEAD; uncommitted edits excluded"}
     try:
         refs = []
         for ref in ("refs/remotes/origin/main", "HEAD"):
-            value = git("rev-parse", "--verify", ref + "^{commit}", deadline=deadline).strip()
+            try:
+                raw_ref = git("rev-parse", "--verify", ref + "^{commit}", deadline=deadline)
+            except Exception as error:
+                raise Blocked(_blocked_code(error, GIT_BLOCKERS)) from None
+            if not isinstance(raw_ref, bytes):
+                raise Blocked("invalid_commit")
+            value = raw_ref.strip()
             if not SHA.fullmatch(value):
                 raise Blocked("invalid_commit")
             refs.append(value.decode("ascii"))
-        base = git("merge-base", *refs, deadline=deadline).strip()
+        try:
+            raw_base = git("merge-base", *refs, deadline=deadline)
+        except Exception as error:
+            raise Blocked(_blocked_code(error, GIT_BLOCKERS)) from None
+        if not isinstance(raw_base, bytes):
+            raise Blocked("invalid_merge_base")
+        base = raw_base.strip()
         if not SHA.fullmatch(base):
             raise Blocked("invalid_merge_base")
         base, head = base.decode("ascii"), refs[1]
         report.update(origin_main=refs[0], base=base, head=head)
+    except Exception as error:
+        _add_blocker(report, _blocked_code(error, FIXED_BLOCKERS))
+        return report
+
+    measurable_paths = None
+    try:
         names = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                     "--name-only", "-z", base, head, "--", deadline=deadline)
-        paths = names.split(b"\0")[:-1]
-        report["paths"] = len(paths)
-        if not paths:
-            report["blockers"].append("empty_diff")
-        if len(paths) > MAX_PATHS:
-            report["blockers"].append("path_cap")
-        # Retain oversized-input blockers even when another measurement fails.
+    except Exception as error:
+        _add_blocker(report, _blocked_code(error, GIT_BLOCKERS))
+    else:
+        measurable_paths = _parse_name_list(names, report)
+
+    # Retain oversized-input blockers even when another measurement fails.
+    try:
+        diff = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                   "--binary", base, head, "--", deadline=deadline)
+        if not isinstance(diff, bytes):
+            raise Blocked("measurement_unknown")
+        report["diff_bytes"] = len(diff)
+        if not diff:
+            _add_blocker(report, "empty_diff")
+        if len(diff) > MAX_SOURCE:
+            _add_blocker(report, "diff_cap")
+        lines = diff.split(b"\n")
+        if any(line == b"GIT binary patch" or line.startswith(b"Binary files ")
+               for line in lines):
+            _add_blocker(report, "binary_diff")
+        if any(b"GIT binary patch" in line and line != b"GIT binary patch"
+               for line in lines):
+            _add_blocker(report, "unsupported_blob")
+    except Exception as error:
+        code = _blocked_code(error, GIT_BLOCKERS)
+        _add_blocker(report, code)
+        if code == "git_output_cap":
+            report["diff_bytes_at_least"] = MAX_OUTPUT + 1
+            _add_blocker(report, "diff_cap")
+
+    if measurable_paths is not None:
         try:
-            diff = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-                       "--binary", base, head, "--", deadline=deadline)
-            report["diff_bytes"] = len(diff)
-            if len(diff) > MAX_SOURCE:
-                report["blockers"].append("diff_cap")
-            if any(line == b"GIT binary patch" or line.startswith(b"Binary files ")
-                   for line in diff.splitlines()):
-                report["blockers"].append("binary_diff")
-        except Blocked as error:
-            report["blockers"].append(str(error))
-            if str(error) == "git_output_cap":
-                report["diff_bytes_at_least"] = MAX_OUTPUT + 1
-                report["blockers"].append("diff_cap")
-        if len(paths) <= MAX_PATHS:
             total = 0
-            for ref in (base, head):
-                for path in paths:
-                    entry = git("ls-tree", "-l", "-z", ref, "--",
-                                ":(literal)" + path.decode("utf-8"), deadline=deadline)
-                    if entry:
-                        fields = entry.split(b"\t", 1)[0].split()
-                        if len(fields) != 4 or fields[:2] != [b"100644", b"blob"]:
-                            raise Blocked("non_regular_blob")
-                        total += int(fields[3])
+            largest = 0
+            for path in measurable_paths:
+                before = _ls_tree_size(base, path, deadline)
+                after = _ls_tree_size(head, path, deadline)
+                if before is None and after is None:
+                    raise Blocked("snapshot_incomplete")
+                pair = (0 if before is None else before) + (0 if after is None else after)
+                total += pair
+                if pair > largest:
+                    largest = pair
+            reason = snapshot_reason(total, largest)
+            if reason == "incomplete":
+                raise Blocked("snapshot_incomplete")
             report["before_after_blob_bytes"] = total
+            report["max_pair_bytes"] = largest
+            report["snapshot_reason"] = reason
             if total > MAX_SOURCE:
-                report["blockers"].append("snapshot_cap")
-        # No source extraction, exclusion or policy substitution is attempted.
+                _add_blocker(report, "snapshot_cap")
+        except Exception as error:
+            report["before_after_blob_bytes"] = None
+            report["max_pair_bytes"] = None
+            report["snapshot_reason"] = "incomplete"
+            _add_blocker(report, _blocked_code(error, SNAPSHOT_BLOCKERS))
+
+    # No source extraction, exclusion or policy substitution is attempted.
+    if report["snapshot_reason"] == "incomplete":
+        report["before_after_blob_bytes"] = None
+        report["max_pair_bytes"] = None
         if not report["blockers"]:
-            report["status"] = "LOCAL_SIZE_CAPS_ONLY"
-    except (Blocked, OSError, UnicodeError, ValueError, subprocess.TimeoutExpired) as error:
-        report["blockers"].append(str(error) if isinstance(error, Blocked) else "measurement_unknown")
+            _add_blocker(report, "snapshot_incomplete")
+    elif not report["blockers"]:
+        report["status"] = "LOCAL_SIZE_CAPS_ONLY"
     return report
 
 
