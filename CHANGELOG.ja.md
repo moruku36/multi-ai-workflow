@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) | [日本語](CHANGELOG.ja.md)
 
+## 2026-12-21
+
+- 日英READMEを現在のtool／workflow構成に合わせて書き直し、分割されたPR review／上限付きOCR診断moduleも記載。日付付きの証拠とruntime状態を分離し、構成図を簡潔化。文書のみで、workflowやruntime設定の変更なし。
+
 ## 2026-12-10
 
 - WALバックアップ検証の修正と、予測不能な一時名・linkによる排他配置をmerge（#92）。openwebuiバックアップの試験はローカルPython 3.9で全件成功。
