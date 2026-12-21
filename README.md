@@ -2,112 +2,138 @@
 
 [English](README.md) · [日本語](README.ja.md)
 
-Practical architecture, source-only PR review tools and configuration templates for a human-led AI development team.
+Human-governed AI review tooling, GitHub workflows, configuration examples and architecture notes. This repository is a set of focused tools and workflows—not a single install-and-run orchestration service.
 
-> **Next development entry point: [Global PR review — detailed design](docs/global-review-design.md)**
-> Japanese engineering specification: [全リポジトリPR品質ゲート](docs/global-review-design.ja.md).
-> Implementation was planned from **2026-11-18 JST**. This documentation does not activate anything.
->
-> **2026-11-30:** P0 reconciliation, the P1 aggregate gate and the P2 ledger/protection audit are in source (all gates off, no real workflow accepted). [Operations and activation order](docs/review-operations.md)
+## At a glance
 
-## What exists / what is next
-
-On 2026-12-06 the central inventory completed a live read-only scan and found 77 eligible public repositories.
-The signed pilot completed both review lanes on [an external PR](https://github.com/moruku36/japanese-stock-data-app/pull/8), with one reservation and four provider attempts. The diagrams below describe the 2026-11-30 snapshot.
-See the [scan](https://github.com/moruku36/multi-ai-workflow/actions/runs/47599536516), [pilot run](https://github.com/moruku36/multi-ai-workflow/actions/runs/47600177647) and [rollout procedure](docs/review-operations.md).
-
-| Area | Source and evidence on 2026-11-30 | Next step at that date |
+| Area | What it does | Status and limits |
 |---|---|---|
-| PR review | The bug lane (Alibaba OpenCodeReview) uses Xiaomi `mimo-v2.6-pro`; from the 2026-11-30 source the security lane (Cloudflare-guided) uses OpenAI `gpt-6.1-terra`. On 2026-11-30 (as of #88) all seven reservations, on #78, #79, #80, #83 and #88, completed both lanes, each with findings or gaps for a human. That shows the wiring works on real PRs; review quality is not accepted. | Measure review quality. PRs that delete or move files can fail after being paid for. At least one reviewer provider must differ from the builder. |
-| Central hub | Polling controller, reservations, signed one-target, unpaid coverage/protection ledger and shadow aggregate gate source exist. Checked-in recurring config gates are false; runtime variables are unset (2026-11-30). Fixes to the gate and hub from independent reviews are in source (#85, #86), with a [known limitation](docs/review-operations.md#findings-from-the-post-merge-review). | Accept on real workflows [in order](docs/review-operations.md#4-activation-order-owner-actions). Webhook ingress is not implemented. |
-| Merge protection / repairs | Human merge policy exists; all-repository enforcement and bounded repair automation are not accepted as live. | One-repository no-write gate first; repository enrollment/protection next; human-approved fixes before automation. |
+| **Same-repository PR review** | A credential-free PR signal queues a trusted controller from `main`. It runs a bug-review lane and a security-review lane, then publishes a receipt for people to assess. | Real runs were recorded on this repository in 2026-11. That is evidence the route ran, **not** acceptance of review quality. Current runtime settings are not represented by source files alone. |
+| **Cross-repository review hub** | A central controller can review eligible public-repository PRs. Separate workflows build a coverage/protection inventory and publish an advisory aggregate gate. | Recurring paid execution requires runtime switches and separate acceptance. As of the 2026-12-10 operations record, the runtime enable switch and cutoff were unset. The gate is advisory; merge-time enforcement is not implemented. |
+| **Supporting tools** | Offline checks, review handoff/receipt helpers, a standalone OpenCodeReview/MiMo connection probe, configuration examples and a retained legacy Ollama→Claude CLI. | These are distinct tools with different maturity. See [`tools/README.md`](tools/README.md) before using one. |
 
-Source baseline, historical discrepancies and outstanding acceptance are in the [reconciliation matrix](docs/global-review-design.ja.md#2-現状の照合sourceとliveを分ける). Neither an App installation nor a green lane alone proves every PR is protected.
+### Dated evidence—not a promise of current runtime state
+
+- **2026-11-30:** seven reservations across PRs #78, #79, #80, #83 and #88 completed both review lanes on this repository. This demonstrates execution on real PRs, not review quality or finding acceptance.
+- **2026-12-06:** a live read-only inventory scan found 77 eligible public repositories. A signed one-target pilot completed both lanes on one external PR with one reservation and four provider attempts; its temporary key was retired.
+- **2026-12-10:** the checked-in central-hub paid gates had been set to `true` since #91, while the runtime enable switch and cutoff remained unset and recurring execution was not accepted.
+
+Treat these as dated observations. A source setting, successful workflow, or installed GitHub App by itself does not establish current activation, full coverage, review quality, or merge protection. See [operations and evidence](docs/review-operations.md).
 
 ## Architecture
 
-### What is running
+### Two review paths, separate controls
 
 ```mermaid
 flowchart LR
-    P["Pull request in this repository"] --> R["RUNNING<br/>Automatic review"]
-    P --> C["RUNNING<br/>Offline CI"]
-    R --> M["Human decides the merge"]
-    C --> M
-    Q["Other public repositories<br/>with the App installed"] -.-> H["OFF<br/>Central hub"]
-    Q -.-> B["OFF<br/>Coverage ledger and protection audit"]
-    Q -. "enrolled only" .-> G["OFF<br/>Shadow gate (advisory)"]
-    H -. "receipts" .-> G
-    G -.-> M
-    E["NOT BUILT<br/>Webhook"] -.-> H
-    L["NOT BUILT<br/>Merge-time enforcement"] -.-> M
-    R -.-> F["NOT BUILT<br/>Automatic fix handoff"]
-    classDef live fill:#dcfce7,stroke:#16a34a,color:#14532d
-    classDef off fill:#fef9c3,stroke:#ca8a04,color:#713f12
-    classDef none fill:#f3f4f6,stroke:#6b7280,color:#374151,stroke-dasharray:4 3
-    class R,C live
-    class H,B,G off
-    class E,L,F none
+    subgraph PR["Same-repository PR review"]
+        P["PR to main"] --> S["Credential-free<br/>signal"]
+        S --> C["Trusted controller<br/>from main"]
+        C --> B["Bug review<br/>Xiaomi / MiMo"]
+        B --> Q["Security review<br/>OpenAI + Cloudflare guidance"]
+        Q --> R["Bound receipt<br/>and Checks"]
+        R --> H["Human assesses<br/>findings"]
+    end
+
+    subgraph HUB["Cross-repository hub — separately gated"]
+        REPOS["Installed public<br/>repositories"] -. "runtime switch" .-> CH["Central source<br/>review · paid"]
+        REPOS --> INV["Coverage inventory<br/>and protection audit"]
+        CH --> GATE["Shadow aggregate gate<br/>advisory only"]
+    end
+
+    H --> M["Human decides<br/>every merge"]
+    GATE -. "never grants merge authority" .-> M
+
+    classDef trusted fill:#e8f1ff,stroke:#2563eb,color:#172554
+    classDef paid fill:#fff4d6,stroke:#d97706,color:#713f12
+    classDef human fill:#e8f7ec,stroke:#15803d,color:#14532d
+    class C,B,Q,R trusted
+    class CH paid
+    class H,M human
 ```
 
-Text version: the automatic review and the offline CI run for this repository. Three parts for other public repositories exist in source but are off, each with its own scope. The central hub would review ready pull requests from the same repository to the default branch that were opened after its cutoff. The coverage ledger and protection audit would list the installation, audit the eligible repositories and classify their open pull requests, including those the hub excludes. The shadow gate would look only at explicitly enrolled repositories, publish on same-repository pull requests to the default branch, and read hub receipts as evidence, reporting when there is none. The webhook, merge-time enforcement and automatic fix handoff are not built. A human decides every merge by policy. State as of 2026-11-30.
+The two lanes use different methods and execution providers: Alibaba OpenCodeReview through Xiaomi/MiMo for bug review, and Cloudflare security guidance executed by OpenAI. **Cloudflare provides the guidance, not the model provider.** The central hub is a separate system with its own activation gates and limits.
 
-### One pull request, step by step
+### One PR, from signal to human decision
 
 ```mermaid
 flowchart TD
-    P["PR opened, pushed,<br/>reopened or marked ready"] --> S{{"Human author, ready,<br/>this repository, base main?"}}
-    S -- no --> N["Not reviewed<br/>no provider call"]
-    S -- yes --> V{{"Switch on, signal, keys,<br/>paths and sizes valid,<br/>PR binding still matches,<br/>recorded base is<br/>the tip of main,<br/>daily limit not reached?"}}
-    V -- no --> X["Stopped<br/>no provider call"]
-    V -- yes --> B["Reserve this base and head<br/>not itself a charge"]
-    B -- "re-check PR binding and day" --> A["First: bug lane<br/>Xiaomi, at most 8 attempts<br/>may be billed"]
-    A -- "re-check PR binding and day" --> T["Then: security lane<br/>OpenAI, at most 1 attempt<br/>may be billed"]
-    T --> K["dual-review-receipt Check"]
-    K --> H{{"Human judges findings"}}
-    H -- "fix and push" --> P
-    H -- accept --> M["Human authorizes the merge"]
+    E["PR opened, updated, reopened<br/>or marked ready"] --> A{"Eligible and within<br/>the configured bounds?"}
+    A -- no --> X["Stop<br/>no provider call"]
+    A -- yes --> V["Re-check PR identity,<br/>base/head and daily limit"]
+    V -->|valid| RES["Reserve this base/head pair<br/>reservation itself is not a provider charge"]
+    V -->|invalid| X
+    RES --> B["Bug-review lane<br/>Xiaomi / MiMo"]
+    B --> C["Re-check binding and UTC day"]
+    C -->|valid| Q["Security-review lane<br/>OpenAI + Cloudflare guidance"]
+    C -->|invalid| ST["Mark incomplete or stale"]
+    Q --> R["Publish receipt and Checks"]
+    R --> H{"Human resolves<br/>findings and gaps"}
+    H -->|fix and push| E
+    H -->|accept| M["Human decides whether to merge"]
+
+    classDef gate fill:#fff4d6,stroke:#d97706,color:#713f12
+    classDef review fill:#e8f1ff,stroke:#2563eb,color:#172554
+    classDef human fill:#e8f7ec,stroke:#15803d,color:#14532d
+    class A,V,RES,C gate
+    class B,Q,R review
+    class H,M human
 ```
 
-Text version: only a ready pull request by a human account in this repository, against `main`, is considered. Before reserving, the run checks the switch, the first-attempt signal, the pinned CLI and skill, the keys, the paths, the source and request sizes, that the PR is still open with the same repository, target branch, base and head, that its recorded base is the current tip of `main`, and the daily limit. The recorded base does not prove that the head contains that tip; the review covers the changes since the merge base. One reservation, never replayed, is then made for that exact base and head. A reservation is a Check and a ledger entry. It uses one of the day's 30 places but is not itself a charge; every provider attempt may be billed, even a failed one. The lanes run one after the other. Before each, that binding and the UTC day are checked again, and a lane whose check fails is not started. A failure of the first lane does not itself stop the second. A failed, unstarted or stale lane makes the result a failure. A new push can start another billable review if it is admitted. [Limits in full](docs/automatic-dual-review.md#resource-and-retry-limits).
+A reservation binds a review to an immutable base/head pair and prevents automatic replay. It consumes a reservation slot, but provider attempts—including failed or interrupted attempts—may be billable. Exact eligibility, size limits, retry ceilings and stale-result behavior are documented in the [automatic review guide](docs/automatic-dual-review.md). No provider result approves or merges a PR.
 
-### Where code and keys go
+### Trust boundaries
 
 ```mermaid
 flowchart LR
-    subgraph U["PR, untrusted"]
-        D["Changed text files"]
+    subgraph UNTRUSTED["Pull request"]
+        TEXT["Changed text<br/>treated as data"]
+        CODE["PR code"]
     end
-    subgraph T["Runs code from main"]
-        C["Review controller<br/>reads files,<br/>never runs them"]
-        K["Both provider keys<br/>each lane worker keeps one"]
-        O["Checks and receipt<br/>repository-visible"]
+
+    subgraph TRUSTED["Trusted workflow"]
+        CTRL["Controller from main<br/>reads review input;<br/>does not run PR code"]
+        CI["Offline CI<br/>runs PR code;<br/>no provider keys"]
+        OUT["Validated receipt<br/>and repository-visible Checks"]
     end
-    subgraph Y["Runs the PR code"]
-        I["Offline CI<br/>no provider keys"]
+
+    subgraph EXT["External review providers"]
+        XIAOMI["Xiaomi / MiMo"]
+        OPENAI["OpenAI"]
     end
-    subgraph X["External providers"]
-        XA["Xiaomi MiMo"]
-        XB["OpenAI"]
-    end
-    D --> C
-    D --> I
-    K --> C
-    C <-- "changed files /<br/>findings" --> XA
-    C <-- "diff, changed files, guidance /<br/>findings, gaps" --> XB
-    C --> O
-    O --> H["Human<br/>judges findings,<br/>authorizes the merge"]
-    I --> H
+
+    HUMAN["Human reviewer<br/>and merge authority"]
+
+    TEXT --> CTRL
+    CTRL <-- "bounded review input / findings" --> XIAOMI
+    CTRL <-- "bounded review input / findings" --> OPENAI
+    CTRL --> OUT --> HUMAN
+    CODE --> CI --> HUMAN
 ```
 
-Text version: the review controller comes from `main`, reads the changed files as data and never runs them. Xiaomi receives bounded requests that the pinned CLI builds from before and after snapshots of the changed files. OpenAI receives the diff, the snapshots and the pinned guidance, and returns findings and validation gaps. The controller step holds both provider keys; each lane worker removes the other key and the GitHub token from its environment, and the CLI gets only a loopback token. Offline CI does run the pull request's code, with a read-only token and no provider keys. Neither provider nor the workflow can approve or merge. Anyone who can write to this repository is trusted; the limits guard against accidents and outsiders.
+The review controller reads bounded source material; it does not execute PR code, install its dependencies, or run its hooks. Offline CI is separate and has no provider credentials. Receipts and Checks are visible to repository readers, so findings still require human handling. Provider calls may incur costs; there is no enforced dollar cap.
 
-## Choose a reading path
+## Repository map
 
-- **Build next:** [design guide](docs/global-review-design.md), with P0–P3 units and proposed acceptance cases.
-- **Use existing tooling:** [tools](tools/README.md), [dual review](docs/dual-review.md), [automatic review setup](docs/automatic-dual-review.md), [central hub setup and limits](docs/central-review-hub.md), [signed one-target draft](docs/central-one-shot.md).
-- **Understand the team:** [AI team](docs/ai-team.md), [routing](docs/routing-guide.md), [handoffs](docs/handoff-templates.md), [role/topology reference](docs/network-topology-2026-11-08.md).
-- **Configure / contribute:** [configs](configs/), [templates](templates/), [review policy](docs/pr-review-pipeline.md), [repository guidance](AGENTS.md). Use short-lived `docs/*`, `feat/*` or `fix/*` branches and PRs into `main`.
-- **Historical evidence:** [previous landing page](docs/archive/landing-before-global-review.md), [archive index](docs/archive/README.md), [changelog](CHANGELOG.md). Dated observations are history, not proof of present runtime state.
+| Path | Purpose |
+|---|---|
+| [`tools/`](tools/README.md) | Review controllers, adapters, policy/receipt helpers, diagnostics and retained legacy tools. |
+| [`tests/`](tests/) | Deterministic offline and regression tests; the `hub-offline` workflow does not call providers. |
+| [`.github/workflows/`](.github/workflows/) | PR signal/controller, central review and observe/gate workflows, plus offline checks. |
+| [`config/`](config/) | Central hub activation/trust and review-policy files. |
+| [`configs/`](configs/) | Reusable, tool-specific setup examples; distinct from the central runtime policy. |
+| [`docs/`](docs/) | Design, operating contracts, setup instructions, dated evidence and archives. |
+| [`.agents/skills/security-audit/`](.agents/skills/security-audit/) | Repository-local security-review guidance and validation material. |
+| [`assets/`](assets/) | Supporting diagrams and dated visual snapshots. |
 
-Documentation grants no API spending, source export, write authority, workflow activation or merge permission. Coding tools are chosen per authorized task; historical model trials are not global defaults.
+The PR-review controller is split into focused modules: `automatic_dual_review.py` coordinates a run, `review_admission.py` controls reservation eligibility, `review_lane_worker.py` isolates lane execution, and `review_response.py` rebuilds provider replies. OCR failure reporting is separated into `ocr_review_diagnostics.py` and `ocr_failure_diagnostics.py` so only bounded, allowlisted diagnostics cross the failure boundary. The cross-repository path is separate: `central_review_hub.py` handles paid source review, while `central_review_observe.py` handles the unpaid inventory and advisory gate.
+
+## Where to go next
+
+- **Understand the design and roadmap:** [global review design](docs/global-review-design.md) · [PR review contract](docs/pr-review-pipeline.md)
+- **Use the existing PR reviewer:** [automatic review limits and setup](docs/automatic-dual-review.md) · [review tools](tools/README.md)
+- **Understand the cross-repository hub:** [operations and evidence](docs/review-operations.md) · [hub design and limits](docs/central-review-hub.md) · [one-target pilot](docs/central-one-shot.md)
+- **Explore team roles and routing:** [AI team](docs/ai-team.md) · [routing guide](docs/routing-guide.md) · [handoff templates](docs/handoff-templates.md)
+- **Review historical records:** [archive index](docs/archive/README.md) · [changelog](CHANGELOG.md)
+
+Configuration and documentation do not grant spending authority, source-sharing permission, GitHub write access, workflow activation, or merge authority. Keep dated evidence separate from current runtime state, resolve review findings, and retain a human decision for every merge.

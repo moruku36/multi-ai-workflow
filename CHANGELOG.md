@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) | [日本語](CHANGELOG.ja.md)
 
+## 2026-12-21
+
+- Rewrote both landing READMEs to match the current tool/workflow boundaries, including the modular PR-review and bounded OCR-diagnostics components; separated dated evidence from runtime state and simplified the architecture diagrams. Documentation only; no workflow or runtime settings changed.
+
 ## 2026-12-10
 
 - Merged the WAL backup verification fix and the link-based exclusive publication with an unpredictable temporary name (#92); the openwebui backup suite passes locally on Python 3.9.
