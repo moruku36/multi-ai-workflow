@@ -1,5 +1,9 @@
 # Offline restart trace / オフライン復旧テスト
 
+> **Scope / 対象範囲** — The report below covers the original trace and YAML step at `c44febe1752db98982c78ebd8647ffc338f0de81` only. The comparison now lives in `tests/check_hub_operational.py` under the existing CI job. The previous verdict does not cover this port. Verify the historical hashes against the commit above, not the current working tree.
+>
+> 以下は移行前のトレースとYAMLに対する記録です。固定値の比較は既存CIが実行する `tests/check_hub_operational.py` に移しました。移行後の合格を意味しません。末尾のハッシュは上記コミットで照合してください。
+
 **Functional review: PASS.** No blocking logic errors in the trace or the new CI step.
 This is not the repository's two-provider PR review or permission to merge.
 
