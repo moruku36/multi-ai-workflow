@@ -32,3 +32,36 @@ jobs:
           check_one_shot_review_regressions check_ocr_local_replies check_openai_guidance check_pr57_route_repair
           check_review_admission check_review_gate check_review_inventory
           check_review_observe check_review_preflight check_review_trigger check_review_request_compat check_review_response_reason
+      - name: Verify offline restart traces
+        working-directory: tests
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          PYTHONPATH: '../tools'
+        run: |
+          python3 -B - <<'PY'
+          import hashlib
+          import subprocess
+          import sys
+
+          # Hashes come from separately frozen synthetic fixtures.
+          # This compares offline output only; it does not test a live restart.
+          EXPECTED = {
+              "normal": "5b9ac88fca00aca7e7c6e4a5fb445a9c0cacbf26c5ef5672ffac02ace2120b4e",
+              "neg": "77ec48020dfd5f0ccb59b83abd2c99dfdc1dcd5dfe8107c77618cc58db1e051e",
+          }
+          actual = {}
+          for mode in EXPECTED:
+              command = [sys.executable, "-B", "restart_trace.py"]
+              if mode == "neg":
+                  command.append("neg")
+              result = subprocess.run(command, check=True, timeout=45,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+              actual[mode] = hashlib.sha256(result.stdout).hexdigest()
+              print(mode, actual[mode], flush=True)
+          if actual["normal"] == actual["neg"]:
+              sys.exit("normal and neg outputs must differ")
+          mismatched = [mode for mode in EXPECTED if actual[mode] != EXPECTED[mode]]
+          if mismatched:
+              sys.exit("sha256 mismatch: " + ", ".join(mismatched))
+          PY
