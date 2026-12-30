@@ -32,6 +32,7 @@ def complete(run):
             and type(run.get('workflow_id')) is int and run.get('path') == SIGNAL_PATH
             and isinstance(run.get('head_sha'), str)
             and re.fullmatch('[0-9a-f]{40}', run['head_sha']) is not None
+            and all(isinstance(actor, dict) for actor in actors)
             and all(isinstance(name, str) and name for name in (
                 run.get('head_branch'), *(actor.get('login') for actor in actors)))
             and all(actor.get('type') == 'User' for actor in actors))

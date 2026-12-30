@@ -244,6 +244,20 @@ class Entry(unittest.TestCase):
                                  [call('GET', '/repos/example/repo/actions/runs/900')])
                 self.assertEqual(out.getvalue(), 'Review not started: signal_unbound\n')
 
+    def test_unassociated_signal_rejects_malformed_actors_without_lookup(self):
+        for change in ({'actor': 'owner'}, {'triggering_actor': [USER]}):
+            with (self.subTest(change=change), preflight.offline() as h,
+                  redirect_stdout(StringIO()) as out):
+                self.start_unassociated(h)
+                event = json.loads(auto.Path.read_text.return_value)
+                event['workflow_run'].update(change)
+                auto.Path.read_text.return_value = json.dumps(event)
+                with self.assertRaises(review_trigger.SignalUnbound):
+                    auto.entry(['verify-signal'])
+                self.untouched(h)
+                h.api.assert_not_called()
+                self.assertEqual(out.getvalue(), 'Review not started: signal_unbound\n')
+
     def test_unknown_entry_points_run_nothing(self):
         with preflight.offline() as h:
             self.start(h)
