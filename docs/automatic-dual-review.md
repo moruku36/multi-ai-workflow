@@ -25,6 +25,22 @@
 - The prompt asks MiMo to check shown tests, docs and error handling, give evidence, omit claims it refutes and put
   uncertainty in `unresolved`. This is guidance, not a guarantee: findings and gaps in an accepted reply are not
   filtered by quality, so they still need human review.
+- The prompt also states the reply format: one JSON object without Markdown and with exactly four fields. These are the
+  batch's exact `batch_id`, every path once in `reviewed_paths` (deleted files too), `findings` and `unresolved`, with
+  `[]` when either of the last two is empty. The `batch_id` is our own digest and the only value that varies in the
+  system message; paths, diffs and context stay in the user message as untrusted data.
+- If a MiMo reply fails validation, the lane stops before the next batch, with no retry and no repair of the reply. At
+  `failure_stage: output_coverage` only, its diagnostics can add one fixed `coverage_reason`:
+  - Response: `envelope_json`, `envelope_shape`, `model`, `choices`, `finish_reason`, `message`, `refusal`, `tools`,
+    `content`
+  - Report: `report_json`, `report_shape`, `report_keys`, `batch_id`
+  - Paths: `paths_type`, `paths_duplicate`, `paths_extra`, `paths_missing`
+  - Items: `gaps`, `findings`
+  - All batches together: `reply_count`, `plan_coverage`, `findings_limit`, `gaps_limit`
+
+  It names the first check that failed, not the cause, and holds no reply text or paths. Replies rejected earlier, by
+  the relay, stop at another stage without it. The security lane never has it. The prompt format and these codes are for
+  offline checks so far; no live run has shown that they reduce failures.
 - Path, size, attempt and time limits of both lanes are checked before any provider call. At 30 seconds per request,
   this controller can plan at most 5 batches; the ceiling of 8 attempts is unchanged. A file whose diff does not fit in
   one request blocks the review; nothing is cut.
@@ -54,9 +70,16 @@
   `receipt_lookup`, `receipt_create`, `receipt_readback`, `ledger_create` or `ledger_readback`. This names the step
   that stopped, not the cause, and holds no error text. The Check or ledger entry may still exist, so reconcile by
   hand. No provider is called, and the reservation is neither completed nor replayed automatically.
-- Only one GitHub read is retried on failure: if reading back the receipt Check that this run just created times out, the
-  same read by the same id is made once more. A second timeout, any other error or a mismatch stops the run. Writes,
-  other reads, provider calls and the workflow are never retried. This is checked offline only, not accepted live.
+- Only one GitHub read is retried on failure: reading back the receipt Check that this run just created. If it times
+  out, or returns 404, the same id is read once more; only a 404 waits 1 second first. Both cases share one limit of
+  2 reads in total. A 404 here does not prove a propagation delay. A 403, any other error, a mismatch or a failed
+  second read stops the run. Writes, other reads, provider calls and the workflow are never retried.
+- Only if that readback fails, the receipt also adds `receipt_readback`: `attempts` (reads made, 1 or 2), `reason` (why
+  the last read failed) and, only after a second read, `first` (why the first one failed). The codes are fixed:
+  `http_401`, `http_403`, `http_404`, `http_429`, `http_5xx`, `http_other`, `timeout`, `transport` (connection failure),
+  `invalid_response` (unreadable reply), `mismatch` (the reply is not the expected reservation) and `unexpected`. They
+  classify what was observed, not the root cause, and hold no error text, headers or reply values. A readback that
+  succeeds on the second read is not recorded. The retry and these codes are checked offline only, not accepted live.
 
 ## Current state — 2026-11-12
 

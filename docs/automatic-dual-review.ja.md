@@ -25,6 +25,22 @@
 - promptではMiMoに、提示されたテスト・文書・エラー処理との照合、根拠の提示、自ら否定した主張の除外、不確かな点の
   `unresolved`への記載を求めます。これは指示であり保証ではありません。受理した応答の指摘と不足は品質で選別しないため、
   引き続き人による確認が必要です。
+- promptでは応答形式も指定します。Markdownなしの1つのJSON objectで、項目はちょうど4つです。そのバッチの正確な`batch_id`、
+  全パスを1回ずつ（削除ファイルも含む）列挙する`reviewed_paths`、`findings`、`unresolved`で、最後の2つは空なら`[]`と
+  します。`batch_id`はこちらで計算したdigestで、system messageの中で変わる値はこれだけです。パス・差分・周辺行は、
+  信頼しないデータとしてuser messageに残します。
+- MiMoの応答が検証に通らなければ、次のバッチを送る前にlaneを止めます。再試行も応答の補正もしません。
+  `failure_stage: output_coverage`の場合に限り、診断に固定の`coverage_reason`を1つ追加することがあります。
+  - 応答全体：`envelope_json`、`envelope_shape`、`model`、`choices`、`finish_reason`、`message`、`refusal`、`tools`、
+    `content`
+  - レポート：`report_json`、`report_shape`、`report_keys`、`batch_id`
+  - パス：`paths_type`、`paths_duplicate`、`paths_extra`、`paths_missing`
+  - 各項目：`gaps`、`findings`
+  - 全バッチの合計：`reply_count`、`plan_coverage`、`findings_limit`、`gaps_limit`
+
+  これは最初に通らなかった検査を示すもので、原因ではなく、応答の本文やパスも含みません。それより前にrelayが拒否した
+  応答は別の段階で止まり、この値は付きません。セキュリティ側のlaneには付きません。応答形式の指定とこれらの値は
+  オフラインでの確認だけが対象で、失敗が減ることをliveで確認してはいません。
 - 両laneのパス・サイズ・試行回数・時間の上限は、provider呼出しの前に確認します。1要求30秒のため、このcontrollerで
   計画できるのは最大5バッチです。最大8回の試行上限は変わりません。差分が1要求に収まらないファイルがあれば
   レビューを止め、切り詰めません。
@@ -52,9 +68,16 @@
   `receipt_lookup`、`receipt_create`、`receipt_readback`、`ledger_create`、`ledger_readback`のいずれかです。これは
   停止した段階を示すもので、原因ではなく、エラー本文も含みません。Checkや台帳の記録は残っている可能性があるため、
   人が照合してください。providerは呼び出さず、予約の自動完了も自動再実行もしません。
-- 失敗時に再試行するGitHubの読取りは1か所だけです。この実行が作成した直後のreceipt Checkの読み直しがtimeoutした場合に
-  限り、同じidの同じ読取りをもう1回だけ行います。再度のtimeout、その他のエラー、不一致なら停止します。書込み、他の
-  読取り、provider呼出し、workflowは再試行しません。オフラインでの確認だけで、liveでは受け入れていません。
+- 失敗時に再試行するGitHubの読取りは、この実行が作成した直後のreceipt Checkの読み直しだけです。timeoutまたは404の場合に
+  限り、同じidをもう1回だけ読みます。1秒待つのは404の後だけです。どちらの場合も、読取りは合計2回が上限です。ここでの404は、
+  反映の遅れを証明するものではありません。403、その他のエラー、不一致、2回目の読取りの失敗では停止します。書込み、他の
+  読取り、provider呼出し、workflowは再試行しません。
+- この読み直しが失敗した場合だけ、receiptに`receipt_readback`も追加します。`attempts`は読取り回数（1または2）、`reason`は
+  最後の読取りが失敗した理由、`first`は1回目が失敗した理由で、2回目を読んだ場合だけ付きます。値は固定で、`http_401`、
+  `http_403`、`http_404`、`http_429`、`http_5xx`、`http_other`、`timeout`、`transport`（接続の失敗）、`invalid_response`
+  （解釈できない応答）、`mismatch`（期待した予約と異なる応答）、`unexpected`のいずれかです。観測した結果の分類であり、
+  根本原因ではありません。エラー本文、header、応答の値は含みません。2回目で成功した場合は記録しません。この再試行と
+  分類はオフラインでの確認だけで、liveでは受け入れていません。
 
 ## 現在の状態 — 2026-11-12
 

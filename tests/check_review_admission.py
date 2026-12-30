@@ -386,6 +386,36 @@ class Admission(unittest.TestCase):
             self.assertEqual(json.loads(h.receipt.read_bytes())["status"],
                              "BOTH_RECORDED_NOT_ACCEPTED")
 
+    def test_new_receipt_404_then_visible(self):
+        real_api, path, events = auto.api, "/repos/example/repo/check-runs/7", []
+
+        def fault(seen, reply):
+            events.append(("read", h.alibaba.call_count, h.cloudflare.call_count))
+            return real_api("GET", path) if seen == 1 else reply
+        with offline() as h:
+            ready(h)
+            auto.os.environ["GH_TOKEN"] = "PRIVATE_DUMMY_TOKEN"
+            self.disturb(h, lambda _m, called, _p: called.endswith("/check-runs/7"), fault)
+            with patch.object(auto.http.client, "HTTPSConnection") as https, \
+                    patch.object(auto.time, "sleep",
+                                 side_effect=lambda seconds: events.append(("sleep", seconds))):
+                response = https.return_value.getresponse.return_value
+                response.status = 404
+                response.read.return_value = b'{"message": "PRIVATE_NOT_FOUND"}'
+                auto.run_review(h.event['pull_request'], 'example/repo')
+            # The real api() saw the 404; no provider had run by either read.
+            https.return_value.request.assert_called_once()
+            self.assertEqual(https.return_value.request.call_args.args[:2], ("GET", path))
+            self.assertEqual(events, [("read", 0, 0), ("sleep", 1), ("read", 0, 0)])
+            self.reservation_calls(h, reads=2, posts=2)
+            self.assertEqual([c.args[2]["name"] for c in h.api.call_args_list
+                              if c.args[0] == "POST"], [admission.RECEIPT, admission.LEDGER + DAY])
+            h.alibaba.assert_called_once()
+            h.cloudflare.assert_called_once()
+            text = h.receipt.read_bytes().decode()
+            self.assertNotIn("PRIVATE", text)
+            self.assertEqual(json.loads(text)["status"], "BOTH_RECORDED_NOT_ACCEPTED")
+
     def test_persistent_receipt_readback_timeout_stops_after_two_reads(self):
         def fault(_seen, _reply):
             raise TimeoutError("PRIVATE_TIMEOUT")
@@ -394,6 +424,37 @@ class Admission(unittest.TestCase):
             self.disturb(h, lambda _m, path, _p: path.endswith("/check-runs/7"), fault)
             self.reservation_unknown(h, "receipt_readback", reads=2, posts=1)
             self.assertEqual(h.ledger, [])
+            self.assertEqual(json.loads(h.receipt.read_bytes()).get("receipt_readback"),
+                             {"attempts": 2, "first": "timeout", "reason": "timeout"})
+
+    def test_readback_still_404(self):
+        def fault(_seen, _reply):
+            raise auto.GitHubHTTPError(404)
+        with offline() as h, patch.object(auto.time, "sleep") as sleep:
+            ready(h)
+            self.disturb(h, lambda _m, path, _p: path.endswith("/check-runs/7"), fault)
+            self.reservation_unknown(h, "receipt_readback", reads=2, posts=1)
+            sleep.assert_called_once_with(1)
+            self.assertEqual(h.ledger, [])
+            saved = json.loads(h.receipt.read_bytes())
+            self.assertEqual(saved.get("receipt_readback"),
+                             {"attempts": 2, "first": "http_404", "reason": "http_404"})
+
+    def test_readback_403_stops(self):
+        # Only the first read is refused: a retry would wrongly go on to spend.
+        def fault(seen, reply):
+            if seen == 1:
+                raise auto.GitHubHTTPError(403)
+            return reply
+        with offline() as h, patch.object(auto.time, "sleep") as sleep:
+            ready(h)
+            self.disturb(h, lambda _m, path, _p: path.endswith("/check-runs/7"), fault)
+            self.reservation_unknown(h, "receipt_readback", reads=1, posts=1)
+            sleep.assert_not_called()
+            self.assertEqual(h.ledger, [])
+            saved = json.loads(h.receipt.read_bytes())
+            self.assertEqual(saved.get("receipt_readback"),
+                             {"attempts": 1, "reason": "http_403"})
 
     def test_persisted_ledger_post_that_times_out_is_never_replayed(self):
         def fault(_seen, _reply):
@@ -414,6 +475,8 @@ class Admission(unittest.TestCase):
             self.disturb(h, lambda _m, path, _p: path.endswith("/check-runs/7"), fault)
             self.reservation_unknown(h, "receipt_readback", reads=1, posts=1)
             self.assertEqual(h.ledger, [])
+            self.assertEqual(json.loads(h.receipt.read_bytes()).get("receipt_readback"),
+                             {"attempts": 1, "reason": "mismatch"})
 
     def test_control_paths_are_rejected_anywhere_in_the_tree(self):
         for path in (".opencodereview/rule.json", "a/.OpenCodeReview/x", ".gitattributes",

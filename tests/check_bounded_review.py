@@ -266,6 +266,38 @@ class FocusedBoundedReview(Fixture):
         with self.assertRaises(ValueError):
             bounded_review.accept_replies(plan, replies)
 
+    def test_missing_path_stops_the_lane_with_a_fixed_reason(self):
+        plan = self.plan(self.source(self.base, self.head))
+        first, calls = plan.batches[0], []
+        self.assertGreater(len(plan.batches), 1)
+
+        def forward(_relay, body):
+            calls.append(body)
+            return reply(body, reviewed_paths=list(first.paths)[1:])
+
+        binary = self.root / 'absent-ocr'
+        self.guard(patch.object(connection.Relay, '_forward', forward),
+                   patch.object(connection, 'checked_binary',
+                                return_value=(binary, min(connection.BINARY_HASHES))))
+        with self.assertRaises(auto.LaneError) as caught:
+            auto.planned_alibaba(binary, plan)
+        self.assertEqual(calls, [first.body], 'the next batch must not be paid for')
+        safe = auto.safe_diagnostics('alibaba', caught.exception.diagnostics)
+        self.assertEqual(safe['failure_stage'], 'output_coverage')
+        self.assertEqual(safe.get('coverage_reason'), 'paths_missing',
+                         'RED: the coverage reason is lost')
+
+    def test_duplicate_report_key_has_a_fixed_reason(self):
+        batch = self.plan(self.source(self.base, self.head)).batches[0]
+        content = json.loads(reply(batch.body))['choices'][0]['message']['content']
+        # Valid apart from the repeated key, which a lenient parser would silently accept.
+        repeated = '{"unresolved": ["REPLY_SENTINEL"], ' + content[1:]
+        with self.assertRaises(ValueError) as caught:
+            bounded_review.accept_reply(batch, reply(batch.body, message={'content': repeated}))
+        self.assertNotIn('REPLY_SENTINEL', repr(caught.exception))
+        self.assertEqual(getattr(caught.exception, 'reason', None), 'report_json',
+                         'RED: the rejected gate is not identified')
+
     def test_evidence_guidance_keeps_report(self):
         batch = self.plan(self.source(self.base, self.head)).batches[0]
         path = batch.paths[0]
@@ -288,6 +320,35 @@ class FocusedBoundedReview(Fixture):
                      r'\b(?:not|never)\b[^.]*\bconvention', r'\b(?:not|never)\b[^.]*\brefute',
                      r'\buncertain[^.]*"unresolved"'):
             self.assertRegex(text, rule)
+
+    def test_prompt_matches_batch_contract(self):
+        def system_of(batch):
+            return json.loads(batch.body)['messages'][0]['content']
+
+        batches = self.plan(self.source(self.base, self.head)).batches
+        batch = next(batch for batch in batches if 'gone.py' in batch.paths)  # A deleted file.
+        system, sent = system_of(batch), user_message(batch.body)
+        self.assertLessEqual(len(json.dumps(system, ensure_ascii=False).encode()), 936)
+        self.assertRegex(batch.batch_id, r'\Asha256:[0-9a-f]{64}\Z')
+        self.assertEqual(sent['batch_id'], batch.batch_id)
+        self.assertRegex(system, f'"batch_id": ?"{batch.batch_id}"',
+                         'RED: the prompt does not state the exact batch_id')
+        self.assertNotIn('copied from the request', system)
+        # Only the trusted digest varies, so no path or other source data is promoted.
+        self.assertGreater(len(batches), 1)
+        self.assertEqual(len({system_of(item).replace(item.batch_id, '') for item in batches}), 1)
+
+        text = ' '.join(system.lower().split())
+        for rule in (r'\bevery files\[\]\.path exactly once\b[^.]*\bdeleted\b',
+                     r'(?<!files)\[\][^.]*\bempty\b|\bempty\b[^.]*(?<!files)\[\]',
+                     r'\b(?:no|not|never|without)\b[^.]*\bmarkdown\b'):
+            self.assertRegex(text, rule)
+
+        # A reply that does just what the prompt says is accepted, deleted file included.
+        stated = system.split('"batch_id":', 1)[1].split('"')[1]
+        followed = reply(batch.body, batch_id=stated, findings=[], unresolved=[],
+                         reviewed_paths=[row['path'] for row in sent['files']])
+        self.assertEqual(bounded_review.accept_reply(batch, followed), ([], []))
 
     def test_both_entry_points_send_exactly_the_shared_plan(self):
         source = self.source(self.base, self.head)
