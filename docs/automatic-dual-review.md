@@ -19,6 +19,12 @@
   empty repository. A missing, repeated or extra path stops the run.
 - MiMo gets fixed batches without tools: each file's rule, its full diff and a few nearby lines. One request per
   batch, no retry and no fallback to the earlier loop. Each reply must list exactly the paths of its batch.
+- Batches keep related code, tests and docs (including translations) together where possible, using file names and
+  changed paths cited in changed lines. This is best effort: it never adds a request or changes a limit, and
+  path order is kept when grouping does not help.
+- The prompt asks MiMo to check shown tests, docs and error handling, give evidence, omit claims it refutes and put
+  uncertainty in `unresolved`. This is guidance, not a guarantee: findings and gaps in an accepted reply are not
+  filtered by quality, so they still need human review.
 - Path, size, attempt and time limits of both lanes are checked before any provider call. At 30 seconds per request,
   this controller can plan at most 5 batches; the ceiling of 8 attempts is unchanged. A file whose diff does not fit in
   one request blocks the review; nothing is cut.
