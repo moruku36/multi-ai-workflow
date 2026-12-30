@@ -24,6 +24,12 @@ MAX_USAGE_TOKENS = 10**9  # Serialization bound, not a billing limit.
 RESPONSE_REASONS = frozenset((
     'length_stop', 'model_mismatch', 'malformed_response', 'unexpected_tools',
     'content_filtered', 'refused'))
+# Which gate rejected a bounded reply: every reason of bounded_review.CoverageError.
+COVERAGE_REASONS = frozenset((
+    'envelope_json', 'envelope_shape', 'model', 'choices', 'finish_reason', 'message',
+    'refusal', 'tools', 'content', 'report_json', 'report_shape', 'report_keys', 'batch_id',
+    'paths_type', 'paths_duplicate', 'paths_extra', 'paths_missing', 'gaps', 'findings',
+    'reply_count', 'plan_coverage', 'findings_limit', 'gaps_limit'))
 # Where our own sender/relay budget stopped; never a provider or transport diagnosis.
 STOP_REASONS = frozenset((
     'attempt_cap', 'deadline', 'payload_size', 'cumulative_payload'))
@@ -70,6 +76,10 @@ def safe_diagnostics(lane, values=None):
     reason = values.get('response_reason')
     if type(reason) is str and reason in RESPONSE_REASONS:
         result['response_reason'] = reason
+    coverage = values.get('coverage_reason')
+    if (lane == 'alibaba' and result['failure_stage'] == 'output_coverage'
+            and type(coverage) is str and coverage in COVERAGE_REASONS):
+        result['coverage_reason'] = coverage
     stop = values.get('stop_reason')
     if type(stop) is str and stop in STOP_REASONS:
         result['stop_reason'] = stop
