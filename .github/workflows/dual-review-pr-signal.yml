@@ -15,4 +15,4 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Signal only (no checkout, cache, artifact or credentials)
-        run: echo 'Pull request is ready for source review.'
+        run: echo 'Review requested, not done. Wait for dual-review-receipt to complete on the current head before merging.' >> "$GITHUB_STEP_SUMMARY"

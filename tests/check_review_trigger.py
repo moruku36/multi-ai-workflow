@@ -48,6 +48,16 @@ class Trigger(unittest.TestCase):
             call('GET', '/repos/example/repo/actions/workflows/dual-review-pr-signal.yml'),
             call('GET', '/repos/example/repo/pulls/42')])
 
+    def test_missing_association_is_recovered_from_one_read_of_the_same_run(self):
+        run = {**RUN, 'id': 900, 'path': review_trigger.SIGNAL_PATH, 'head_branch': 'feature'}
+        event = {**EVENT, 'workflow_run': {**run, 'pull_requests': []}}
+        api = Mock(side_effect=[run, SIGNAL, PR])
+        self.assertIs(review_trigger.resolve(api, event, REPO, 'workflow_run'), PR)
+        self.assertEqual(api.call_args_list, [
+            call('GET', '/repos/example/repo/actions/runs/900'),
+            call('GET', '/repos/example/repo/actions/workflows/dual-review-pr-signal.yml'),
+            call('GET', '/repos/example/repo/pulls/42')])
+
     def test_unsupported_notifications_stop_before_any_lookup(self):
         for change in ({'event': 'push'}, {'status': 'in_progress'}, {'conclusion': 'cancelled'},
                        {'run_attempt': 2}, {'head_repository': {'id': 55}},
@@ -182,6 +192,58 @@ class Entry(unittest.TestCase):
                 auto.entry([])
             self.untouched(h)
 
+    def start_unassociated(self, h):
+        """A complete signal without its association; a fresh read shows the live PR's."""
+        self.start(h, id=900, path=review_trigger.SIGNAL_PATH, head_branch='feature',
+                   pull_requests=[])
+        h.pr['head']['ref'] = 'feature'
+        run = json.loads(auto.Path.read_text.return_value)['workflow_run']
+        h.fresh, inner = {}, h.api.side_effect
+        h.api.side_effect = lambda method, path, payload=None: (
+            {**run, 'pull_requests': [minimal(h.pr)], **h.fresh}
+            if path.endswith('/actions/runs/900') else inner(method, path, payload))
+
+    def test_recovered_signal_is_verified_and_then_reviewed(self):
+        with preflight.offline() as h:
+            self.start_unassociated(h)
+            auto.entry(['verify-signal'])
+            self.untouched(h)
+            auto.entry([])
+            h.alibaba.assert_called_once()
+            h.cloudflare.assert_called_once()
+            saved = json.loads(h.receipt.read_bytes())
+            self.assertEqual((saved['base_tip_sha'], saved['head_sha'], saved['status']),
+                             (preflight.BASE, preflight.HEAD, 'BOTH_RECORDED_NOT_ACCEPTED'))
+
+    def test_recovered_base_cannot_move_between_verify_signal_and_main(self):
+        with preflight.offline() as h:
+            self.start_unassociated(h)
+            auto.entry(['verify-signal'])
+            # Association, live PR and main all agree on the new base; only the first
+            # verification can tell that it is not the one that was verified.
+            h.pr['base']['sha'] = h.tip = 'd' * 40
+            with self.assertRaisesRegex(ValueError, '^pull request moved$'):
+                auto.entry([])
+            self.untouched(h)
+            reads = [c for c in h.api.call_args_list if '/actions/runs/' in c.args[1]]
+            self.assertEqual(len(reads), 1)
+
+    def test_unrecovered_signal_stays_unbound_after_one_read(self):
+        for name, change in (
+                ('still empty', lambda pr: {'pull_requests': []}),
+                ('another run', lambda pr: {'id': 901}),
+                ('ambiguous', lambda pr: {'pull_requests': [minimal(pr), minimal(pr)]})):
+            with (self.subTest(name), preflight.offline() as h,
+                  redirect_stdout(StringIO()) as out):
+                self.start_unassociated(h)
+                h.fresh = change(h.pr)
+                with self.assertRaises(review_trigger.SignalUnbound):
+                    auto.entry(['verify-signal'])
+                self.untouched(h)
+                self.assertEqual(h.api.call_args_list,
+                                 [call('GET', '/repos/example/repo/actions/runs/900')])
+                self.assertEqual(out.getvalue(), 'Review not started: signal_unbound\n')
+
     def test_unknown_entry_points_run_nothing(self):
         with preflight.offline() as h:
             self.start(h)
@@ -270,6 +332,23 @@ class Workflow(unittest.TestCase):
             '!github.event.pull_request.draft',
             "github.event.pull_request.user.type == 'User'",
             "github.actor != 'dependabot[bot]'"])
+
+    def test_signal_warns_against_early_merge_and_recovered_receipts_are_named(self):
+        with self.subTest('signal summary'):
+            self.assertTrue(self.signal.startswith('name: Dual review PR signal\n'))
+            self.assertIn('\njobs:\n  signal:\n', self.signal)
+            shell = self.signal.split('        run: ', 1)[1]
+            self.assertRegex(shell, r'(?i)wait for .*dual-review-receipt.* before merging'
+                                    r'.*>> "\$GITHUB_STEP_SUMMARY"')
+            # Static text: the job condition stays the only expression in the file.
+            self.assertEqual(re.findall(r'\$\w*', shell), ['$GITHUB_STEP_SUMMARY'])
+            self.assertEqual(self.signal.count('${{'), 1)
+        with self.subTest('artifact name'):
+            self.assertIn(
+                "\n          name: dual-review-${{ github.event.workflow_run.pull_requests[0].number"
+                " || format('signal-{0}', github.event.workflow_run.id) }}"
+                '-${{ github.event.workflow_run.head_sha }}-${{ github.run_attempt }}\n',
+                self.named('id: receipt'))
 
     def test_skipped_notifications_never_enter_the_concurrency_group(self):
         self.assertNotRegex(self.review, r'(?m)^concurrency:')

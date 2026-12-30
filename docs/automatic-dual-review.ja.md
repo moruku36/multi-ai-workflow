@@ -34,13 +34,27 @@
   symlink、submodule、実行権限付きファイルは引き続き拒否します。
 - receiptには`review_mode`、元blobのmanifest、対象にしたパスを記録します。対象範囲は、送信した内容と、モデルが
   レビューしたと答えた内容です。レビュー品質の証明ではありません。
-- 次の2つの早期停止では、実行ログに固定の1行を出します。`Review not started: signal_unbound`は、GitHubが通知にPRを
-  関連付けなかったことを示し、controllerはPRを推測しません。`Review not started: pr_closed`は、対応するPRが既に
-  close済みだったことを示します。どちらも承認ではなく、この停止ではreceiptを作りません。マージはレビューの完了を
-  待ってから行ってください。
+- GitHubの通知にPRが含まれないことがあります。その場合controllerは、同じ通知用実行をidで1回だけ読み直します。
+  実行の同一性が変わらず、PRがちょうど1件示された場合だけ続行し、そのPRは通常のlive確認を全て通り、通知時と同じ
+  ブランチである必要があります。ブランチやcommitからの検索も再試行もしません。最初に確認したPR・base・headは
+  そのjobの間固定し、動いていれば停止します。この復旧はオフラインでの確認だけで、liveでは受け入れていません。
+- 次の2つの早期停止では、実行ログに固定の1行を出します。`Review not started: signal_unbound`は、この読み直しの後も
+  通知を1件のPRに対応付けられなかったことを示し、controllerはPRを推測しません。`Review not started: pr_closed`は、
+  対応するPRが既にclose済みだったことを示します。どちらも承認ではなく、この停止ではreceiptを作りません。
+- 早すぎるマージはどちらの停止の原因にもなり、復旧してもclose済みのPRはレビューしません。`Dual review PR signal`の
+  成功は通知を送ったことだけを示し、レビューではありません。マージ前に、現在のbaseとheadに対する
+  `dual-review-receipt`の完了を待ち、その後、人による確認（指摘と不足の解消、独立性の確認、受入）を終えてください。
+  receiptが無い、または未完了なら未レビューです。これは運用上の決まりで、controllerはマージを阻止しません。
 - 変更された制御用パスを拒否した場合、receiptは`PREFLIGHT_REJECTED`のまま、`source_reason: control_path`と
   `next_action: separate_independent_review`を追加します。同じbase/headに対する別の独立レビューを手配してください。
   自動では始まらず、再試行でもありません。`.github/workflows/`直下のファイルは引き続きレビューできます。
+- 予約の途中で失敗した場合、receiptは`RESERVATION_FAILED_OR_UNKNOWN`のまま、`reservation_stage`を追加します。値は
+  `receipt_lookup`、`receipt_create`、`receipt_readback`、`ledger_create`、`ledger_readback`のいずれかです。これは
+  停止した段階を示すもので、原因ではなく、エラー本文も含みません。Checkや台帳の記録は残っている可能性があるため、
+  人が照合してください。providerは呼び出さず、予約の自動完了も自動再実行もしません。
+- 失敗時に再試行するGitHubの読取りは1か所だけです。この実行が作成した直後のreceipt Checkの読み直しがtimeoutした場合に
+  限り、同じidの同じ読取りをもう1回だけ行います。再度のtimeout、その他のエラー、不一致なら停止します。書込み、他の
+  読取り、provider呼出し、workflowは再試行しません。オフラインでの確認だけで、liveでは受け入れていません。
 
 ## 現在の状態 — 2026-11-12
 
@@ -54,7 +68,7 @@
 
 ## 動作
 
-人のアカウントによる同一リポジトリのmain向けPRの作成・更新・再オープン・Ready化で、有効化の有無にかかわらず、チェックアウト・認証情報・成果物・キャッシュを使わない通知用workflowが動きます。初回が正常終了すると、既定ブランチのレビューが `workflow_run` で起動します。GitHubからPRを読み直し、関連付けを一意に確認できない場合、古いコミット、Draft、fork、bot（Dependabotなど）は外部API呼び出し前に停止します。既存の利用上限・重複防止・GitHub Checkは変更しません。GitHub上のイベント連携はマージ後に確認が必要で、オフライン試験だけでは確認できません。
+人のアカウントによる同一リポジトリのmain向けPRの作成・更新・再オープン・Ready化で、有効化の有無にかかわらず、チェックアウト・認証情報・成果物・キャッシュを使わない通知用workflowが動きます。初回が正常終了すると、既定ブランチのレビューが `workflow_run` で起動します。GitHubからPRを読み直し、[上記](#上限を固定した経路)の1回の読み直しの後も関連付けを一意に確認できない場合、古いコミット、Draft、fork、bot（Dependabotなど）は外部API呼び出し前に停止します。既存の利用上限・重複防止・GitHub Checkは変更しません。GitHub上のイベント連携はマージ後に確認が必要で、オフライン試験だけでは確認できません。
 
 以下は当時の2系統の構成です（現行providerは冒頭を参照）。
 
