@@ -25,6 +25,22 @@
 - promptではMiMoに、提示されたテスト・文書・エラー処理との照合、根拠の提示、自ら否定した主張の除外、不確かな点の
   `unresolved`への記載を求めます。これは指示であり保証ではありません。受理した応答の指摘と不足は品質で選別しないため、
   引き続き人による確認が必要です。
+- promptでは応答形式も指定します。Markdownなしの1つのJSON objectで、項目はちょうど4つです。そのバッチの正確な`batch_id`、
+  全パスを1回ずつ（削除ファイルも含む）列挙する`reviewed_paths`、`findings`、`unresolved`で、最後の2つは空なら`[]`と
+  します。`batch_id`はこちらで計算したdigestで、system messageの中で変わる値はこれだけです。パス・差分・周辺行は、
+  信頼しないデータとしてuser messageに残します。
+- MiMoの応答が検証に通らなければ、次のバッチを送る前にlaneを止めます。再試行も応答の補正もしません。
+  `failure_stage: output_coverage`の場合に限り、診断に固定の`coverage_reason`を1つ追加することがあります。
+  - 応答全体：`envelope_json`、`envelope_shape`、`model`、`choices`、`finish_reason`、`message`、`refusal`、`tools`、
+    `content`
+  - レポート：`report_json`、`report_shape`、`report_keys`、`batch_id`
+  - パス：`paths_type`、`paths_duplicate`、`paths_extra`、`paths_missing`
+  - 各項目：`gaps`、`findings`
+  - 全バッチの合計：`reply_count`、`plan_coverage`、`findings_limit`、`gaps_limit`
+
+  これは最初に通らなかった検査を示すもので、原因ではなく、応答の本文やパスも含みません。それより前にrelayが拒否した
+  応答は別の段階で止まり、この値は付きません。セキュリティ側のlaneには付きません。応答形式の指定とこれらの値は
+  オフラインでの確認だけが対象で、失敗が減ることをliveで確認してはいません。
 - 両laneのパス・サイズ・試行回数・時間の上限は、provider呼出しの前に確認します。1要求30秒のため、このcontrollerで
   計画できるのは最大5バッチです。最大8回の試行上限は変わりません。差分が1要求に収まらないファイルがあれば
   レビューを止め、切り詰めません。
