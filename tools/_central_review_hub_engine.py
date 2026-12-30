@@ -367,6 +367,17 @@ class Hub:
                         require(binding["base_tip_sha"] == base and binding["head_sha"] == head)
                         sha(binding["base_sha"])
                         require(re.fullmatch(r"[0-9a-f]{64}", binding["diff_sha256"]))
+                        # A prepared plan carries the manifest of the original blobs; whole
+                        # snapshots do not. Signed caps must fit the plan before either lane.
+                        manifest = getattr(snapshots, "manifest", None)
+                        if manifest is None:
+                            manifest = source_manifest(snapshots)
+                        elif authorization is not None:
+                            for lane in LANES:
+                                snapshots.require_fits(
+                                    lane, attempts=authorization["lane_attempt_limits"][lane],
+                                    seconds=min(attempt_deadline - time.monotonic(),
+                                                self.limits["lane_timeout_seconds"]))
                     except Exception as exc:
                         import review_admission
                         report["status"] = "SOURCE_BLOCKED_OR_UNKNOWN"
@@ -376,7 +387,7 @@ class Hub:
                         any_failure = True
                         continue
                     report = {**binding, **report,
-                              "source_manifest_digest": source_manifest(snapshots)["digest"]}
+                              "source_manifest_digest": manifest["digest"]}
                     moved = False
                     for lane in LANES:
                         require(time.monotonic() < self.deadline)

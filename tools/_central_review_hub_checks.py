@@ -46,8 +46,8 @@ def check_summary(report, maximum):
     notice = ""
     if report.get("status") == "SOURCE_BLOCKED_OR_UNKNOWN":
         notice = ("\n\nManual review is required; see source_reason in the JSON receipt "
-                  "below. Source snapshots combine full before and after files and are "
-                  "capped at 65536 bytes even for a tiny diff.")
+                  "below. The original diff is capped at 65536 bytes, and every request "
+                  "must fit its lane's size, attempt and time limits.")
     summary = ("Partial source-only review; builder independence is not checked here. "
                "Untrusted finding previews require human resolution. No quality acceptance "
                "or merge authorization. Unknown outcomes consume reservations."

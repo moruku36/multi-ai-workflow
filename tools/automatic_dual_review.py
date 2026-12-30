@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 
+import bounded_review
 import dual_review
 import ocr_local_replies
 import ocr_mimo_connection as connection
@@ -135,8 +136,15 @@ def git(repo, *args):
                           timeout=30).stdout
 
 
-def collect(repo, base, head):
-    """Inspect Git blobs, not a PR checkout. Reject unsupported/oversized inputs."""
+def collect(repo, base, head, *, bounded=False):
+    """Inspect Git blobs, not a PR checkout. Reject unsupported/oversized inputs.
+
+    The strict default returns whole before/after snapshots. Both active routes pass
+    bounded=True and get a bounded_review.Source, which never holds a whole large file.
+    """
+    if bounded:
+        source = bounded_review.collect_source(git, repo, base, head)
+        return source.binding, source.diff, source
     for sha in (base, head):
         if not re.fullmatch('[0-9a-f]{40}', sha):
             raise ValueError('immutable SHA required')
@@ -210,7 +218,60 @@ def validate_findings(findings, snapshots):
     return findings
 
 
+def prepare_review(repo, base, head, *, seconds=None):
+    """(binding, diff, plan) for both entry points, or an error before any provider call.
+
+    Failure here is final for this run: there is no other route to fall back to.
+    """
+    seconds = LANE_SECONDS if seconds is None else seconds
+    binding, diff, source = collect(repo, base, head, bounded=True)
+    paths = list(source)
+    bounded_review.check_paths(paths)
+    rules = bounded_review.resolve_rules(Path(os.environ['OCR_BINARY']), paths)
+    return binding, diff, bounded_review.plan_review(source, rules, read_guidance()[1], {
+        lane: {'attempts': attempts, 'seconds': seconds[lane] - LANE_GRACE}
+        for lane, attempts in (('alibaba', MAX_LANE_CALLS), ('cloudflare', 1))})
+
+
+def planned_alibaba(binary, plan, *, attempt_cap=None, attempt_deadline=None):
+    """Send exactly the prepared batches, one attempt each. No CLI agent loop, no tools."""
+    stage, relay = 'preflight', None
+    try:
+        _binary, digest = connection.checked_binary(binary)  # It supplied the rules.
+        stage = 'relay_setup'
+        relay = BoundedReviewRelay(live=True, api_key=os.environ['MIMO_API_KEY'],
+                                   attempt_cap=attempt_cap, attempt_deadline=attempt_deadline)
+        stage = 'preflight'
+        try:
+            plan.require_fits('alibaba', attempts=relay.attempt_cap, seconds=(
+                None if attempt_deadline is None else attempt_deadline - time.monotonic()))
+        except BudgetExceeded as exc:
+            relay.stop_reason = exc.reason
+            raise
+        replies = []
+        for batch in plan.batches:
+            stage = 'relay_halted'
+            raw = relay.exchange(batch.body, 'Bearer ' + relay.token, '/v1/chat/completions')
+            stage = 'output_coverage'
+            bounded_review.accept_reply(batch, raw)  # Stop before paying for the next batch.
+            replies.append(raw)
+        report = bounded_review.accept_replies(plan, replies)
+        stats = relay_diagnostics('alibaba', 'internal', relay)
+        return {**report, 'review_mode': bounded_review.MODE, 'binary_sha256': digest,
+                **review_providers.reviewer('alibaba', connection.MODEL),
+                **{key: value for key, value in stats.items() if key != 'failure_stage'}}
+    except Exception:
+        if relay is not None:
+            relay.halted = True
+    raise LaneError('alibaba', stage, relay) from None
+
+
 def alibaba(binary, snapshots, *, attempt_cap=None, attempt_deadline=None):
+    """Review a prepared plan. Whole snapshots still get the earlier CLI agent loop, kept
+    for compatibility only: prepare_review, which both entry points use, returns a plan."""
+    if isinstance(snapshots, bounded_review.Plan):
+        return planned_alibaba(binary, snapshots, attempt_cap=attempt_cap,
+                               attempt_deadline=attempt_deadline)
     stage, failure, cli_exit_code = 'preflight', None, None
     cli_failure_diagnostics = {}
     relay = server = thread = workspace = None
@@ -405,11 +466,17 @@ def require_guidance_fits(diff, snapshots):
 
 def cloudflare(diff, snapshots, *, attempt_cap=None, attempt_deadline=None):
     stage, relay = 'preflight', None
+    plan = snapshots if isinstance(snapshots, bounded_review.Plan) else None
     try:
         revision = dual_review.verify_skill()
         names, guidance = read_guidance()
         stage = 'request_setup'
-        body = build_guidance_body(diff, snapshots, guidance)
+        if plan is None:
+            body = build_guidance_body(diff, snapshots, guidance)
+        elif diff == plan.diff:
+            body = plan.security_body
+        else:
+            raise ValueError()
         # Separate source-only request; reserve before HTTP, including failure.
         relay = BoundedGuidanceSender(live=True, api_key=os.environ['OPENAI_API_KEY'],
                                       attempt_cap=attempt_cap, attempt_deadline=attempt_deadline)
@@ -434,14 +501,18 @@ def cloudflare(diff, snapshots, *, attempt_cap=None, attempt_deadline=None):
         stage = 'report_parse'
         report = json.loads(message['content'])
         stage = 'findings_validation'
-        validate_findings(report.get('findings'), snapshots)
+        if plan is None:
+            findings = validate_findings(report.get('findings'), snapshots)
+        else:
+            findings = bounded_review.check_findings(report.get('findings'), plan.lines)
         stage = 'report_validation'
         if (not isinstance(report.get('unresolved'), list)
                 or not all(isinstance(s, str) for s in report['unresolved'])):
             raise ValueError()
         stats = relay_diagnostics('cloudflare', 'internal', relay)
-        return {'findings': report['findings'], 'unresolved': report['unresolved'],
+        return {'findings': findings, 'unresolved': report['unresolved'],
                 'skill_revision': revision, 'companions': names, **identity,
+                **({} if plan is None else {'review_mode': bounded_review.MODE}),
                 **{key: value for key, value in stats.items() if key != 'failure_stage'}}
     except Exception:
         if relay is not None:
@@ -546,9 +617,8 @@ def run_review(pr, repository):
         if not review_providers.keys_present(os.environ):
             raise ValueError('configure Actions MIMO_API_KEY and OPENAI_API_KEY secrets')
         git(ROOT, 'fetch', '--no-tags', 'origin', base, head)
-        binding, diff, snapshots = collect(ROOT, base, head)
-        report.update(binding)
-        require_guidance_fits(diff, snapshots)
+        binding, diff, plan = prepare_review(ROOT, base, head)
+        report.update(binding, review_mode=bounded_review.MODE, source_manifest=plan.manifest)
         require_current(repository, number, base, head)
         day = review_admission.require_day(datetime.now(timezone.utc))
         review_admission.require_daily_budget(api, repository, day)
@@ -570,9 +640,9 @@ def run_review(pr, repository):
             save(output / 'receipt.json', report)
             try:
                 result = supervise(lane, lambda: (
-                    alibaba(Path(os.environ['OCR_BINARY']), snapshots,
+                    alibaba(Path(os.environ['OCR_BINARY']), plan,
                             attempt_deadline=end - LANE_GRACE) if lane == 'alibaba'
-                    else cloudflare(diff, snapshots, attempt_deadline=end - LANE_GRACE)), end)
+                    else cloudflare(diff, plan, attempt_deadline=end - LANE_GRACE)), end)
                 report['lanes'][lane] = {**binding, **result, 'status': 'completed',
                     'scope': 'diff-only', 'reviewer_id': lane + '-source-review'}
             except LaneError as exc:

@@ -19,6 +19,22 @@ TREE = b'100644 blob ' + b'e' * 40 + b'\tsample.py\0'
 BINDING = {'base_sha': MERGE, 'head_sha': HEAD, 'diff_sha256': 'd' * 64}
 
 
+class StrictSnapshots(dict):
+    """Whole before/after files. Unlike a production plan, they carry no manifest."""
+    manifest = None
+
+
+def strict_preparation(repo, base, head, *, seconds=None):
+    """COMPATIBILITY ONLY: the earlier preparation, with the real collect and guidance limit.
+
+    Cases using offline() cover admission, reservation, lane and receipt handling around it.
+    Production uses auto.prepare_review, which check_bounded_review covers; it never comes here.
+    """
+    binding, diff, snapshots = auto.collect(repo, base, head)
+    auto.require_guidance_fits(diff, snapshots)
+    return binding, diff, StrictSnapshots(snapshots)
+
+
 @contextmanager
 def offline():
     # Only temporary receipt I/O is real; no ambient credentials or crypto.
@@ -76,6 +92,7 @@ def offline():
             return {'total_count': len(rows), 'check_runs': rows}
 
         h.api = enter(patch.object(auto, 'api', side_effect=api))
+        enter(patch.object(auto, 'prepare_review', strict_preparation))
         h.collect = enter(patch.object(auto, 'collect', wraps=auto.collect))
         h.reserve = enter(patch.object(auto, 'reserve', wraps=auto.reserve))
         h.alibaba = enter(patch.object(auto, 'alibaba',
