@@ -1,4 +1,4 @@
-"""Exactly two independent offline cases, authored UNEXECUTED; no subcases."""
+"""Offline checks of source preflight: reject before reserving, or reserve and run both lanes."""
 from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import json
@@ -134,6 +134,30 @@ class ReviewPreflight(unittest.TestCase):
             self.assertNotIn(str(stopped.exception), text)
             self.assertNotIn('PRIVATE', text)
             self.assertNotIn(auto.connection.MODEL, text)
+
+    def test_bounded_control_path_rejection_names_the_next_action(self):
+        production = auto.prepare_review  # offline() replaces it with strict_preparation.
+        with offline() as h, patch.object(auto, 'prepare_review', production):
+            h.git.side_effect = [b'', MERGE.encode(), DIFF, b'.github/PRIVATE/config.json\0']
+            with self.assertRaises(auto.review_admission.SourceRejected) as stopped:
+                auto.run_review(h.event['pull_request'], 'example/repo')
+            self.assertIs(stopped.exception.reason,
+                          auto.review_admission.SourceReason.CONTROL_PATH)
+            h.collect.assert_called_once_with(auto.ROOT, BASE, HEAD, bounded=True)
+            self.assertEqual(h.git.call_count, 4)
+            for seam in (h.api, h.reserve, h.alibaba, h.cloudflare):
+                seam.assert_not_called()
+            self.assertFalse(h.outcome.exists())
+            text = h.receipt.read_bytes().decode()
+            for private in (str(stopped.exception), 'PRIVATE', 'config.json'):
+                self.assertNotIn(private, text)
+            self.assertEqual(json.loads(text), {
+                'schema_version': '1.0', 'base_tip_sha': BASE, 'head_sha': HEAD,
+                'merge_authorized': False, 'review_quality_accepted': False,
+                'independence': 'NOT_VERIFIED_BUILDER_NOT_CHECKED',
+                'status': 'PREFLIGHT_REJECTED', 'lanes': {},
+                'source_reason': 'control_path',
+                'next_action': 'separate_independent_review'})
 
     def test_ready_collect_reserve_both_lanes_immutable(self):
         with offline() as h:

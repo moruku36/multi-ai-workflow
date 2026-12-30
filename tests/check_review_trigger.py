@@ -1,5 +1,7 @@
 """Offline checks for the GitHub signal admission boundary."""
+from contextlib import redirect_stdout
 from copy import deepcopy
+from io import StringIO
 from pathlib import Path
 import json
 import re
@@ -151,6 +153,25 @@ class Entry(unittest.TestCase):
             self.start(h)
             auto.entry(['verify-signal'])
             self.untouched(h)
+
+    def test_verify_signal_names_an_unbound_signal_without_any_lookup(self):
+        with preflight.offline() as h, redirect_stdout(StringIO()) as out:
+            self.start(h, pull_requests=[])
+            with self.assertRaises(ValueError):
+                auto.entry(['verify-signal'])
+            self.untouched(h)
+            h.api.assert_not_called()
+            self.assertEqual(out.getvalue(), 'Review not started: signal_unbound\n')
+
+    def test_verify_signal_names_a_matched_pull_request_that_has_closed(self):
+        with preflight.offline() as h, redirect_stdout(StringIO()) as out:
+            self.start(h)
+            h.pr['state'] = 'closed'
+            with self.assertRaises(ValueError):
+                auto.entry(['verify-signal'])
+            self.untouched(h)
+            self.assertEqual(h.api.call_args, call('GET', '/repos/example/repo/pulls/1'))
+            self.assertEqual(out.getvalue(), 'Review not started: pr_closed\n')
 
     def test_main_checks_the_signal_again_after_verify_signal(self):
         with preflight.offline() as h:

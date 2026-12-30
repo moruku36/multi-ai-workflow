@@ -6,6 +6,14 @@ from review_admission import require, require_eligible
 SIGNAL_PATH = '.github/workflows/dual-review-pr-signal.yml'
 
 
+class SignalUnbound(ValueError):
+    """GitHub associated no pull request with the signal."""
+
+
+class PullRequestClosed(ValueError):
+    """The signal's pull request was matched live, but has closed since."""
+
+
 def resolve(api, event, repository, event_name):
     require(event_name == 'workflow_run' and event.get('action') == 'completed',
             'unexpected review event')
@@ -22,6 +30,8 @@ def resolve(api, event, repository, event_name):
             and run.get('conclusion') == 'success' and run.get('run_attempt') == 1,
             'not a successful first-attempt pull request signal')
     associated = run.get('pull_requests')
+    if associated == []:
+        raise SignalUnbound('signal does not identify exactly one pull request')
     require(type(associated) is list and len(associated) == 1,
             'signal does not identify exactly one pull request')
     candidate = associated[0]
@@ -48,5 +58,7 @@ def resolve(api, event, repository, event_name):
     require(pr.get('number') == number and pr.get('draft') is False
             and (pr['base'].get('repo') or {}).get('id') == repo_id,
             'pull request is not ready or does not match')
+    if pr.get('state') == 'closed':
+        raise PullRequestClosed('pull request is not open')
     require_eligible(pr, repository, base['sha'], head['sha'])
     return pr
