@@ -28,6 +28,13 @@
   binaries, symlinks, submodules and executable files are still rejected.
 - The receipt records `review_mode`, the manifest of the original blobs and the covered paths. Coverage is what was
   sent and what the model says it reviewed. It is not proof of review quality.
+- Two early stops print a fixed line in the run log. `Review not started: signal_unbound` means that GitHub associated
+  no PR with the signal; the controller does not guess one. `Review not started: pr_closed` means that the matched PR
+  was already closed. Neither is an approval, and neither stop writes a receipt. Wait for the review to complete
+  before merging.
+- If a changed control path is rejected, the receipt stays `PREFLIGHT_REJECTED` and adds `source_reason: control_path`
+  and `next_action: separate_independent_review`. Arrange a separate independent review of the same base and head.
+  It is not started automatically, and this is not a retry. Files directly in `.github/workflows/` remain reviewable.
 
 ## Current state — 2026-11-12
 

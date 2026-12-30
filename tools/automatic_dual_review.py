@@ -586,8 +586,15 @@ def publish():
 def current_signal():
     review_admission.require_first_attempt(os.environ)
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
-    return review_trigger.resolve(api, event, os.environ['GITHUB_REPOSITORY'],
-                                  os.environ['GITHUB_EVENT_NAME'])
+    try:
+        return review_trigger.resolve(api, event, os.environ['GITHUB_REPOSITORY'],
+                                      os.environ['GITHUB_EVENT_NAME'])
+    except review_trigger.SignalUnbound:
+        print('Review not started: signal_unbound')
+        raise
+    except review_trigger.PullRequestClosed:
+        print('Review not started: pr_closed')
+        raise
 
 
 def main():
@@ -617,7 +624,13 @@ def run_review(pr, repository):
         if not review_providers.keys_present(os.environ):
             raise ValueError('configure Actions MIMO_API_KEY and OPENAI_API_KEY secrets')
         git(ROOT, 'fetch', '--no-tags', 'origin', base, head)
-        binding, diff, plan = prepare_review(ROOT, base, head)
+        try:
+            binding, diff, plan = prepare_review(ROOT, base, head)
+        except review_admission.SourceRejected as exc:
+            if review_admission.source_reason(exc) == 'control_path':
+                report.update(source_reason='control_path',
+                              next_action='separate_independent_review')
+            raise
         report.update(binding, review_mode=bounded_review.MODE, source_manifest=plan.manifest)
         require_current(repository, number, base, head)
         day = review_admission.require_day(datetime.now(timezone.utc))

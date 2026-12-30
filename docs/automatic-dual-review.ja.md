@@ -28,6 +28,13 @@
   symlink、submodule、実行権限付きファイルは引き続き拒否します。
 - receiptには`review_mode`、元blobのmanifest、対象にしたパスを記録します。対象範囲は、送信した内容と、モデルが
   レビューしたと答えた内容です。レビュー品質の証明ではありません。
+- 次の2つの早期停止では、実行ログに固定の1行を出します。`Review not started: signal_unbound`は、GitHubが通知にPRを
+  関連付けなかったことを示し、controllerはPRを推測しません。`Review not started: pr_closed`は、対応するPRが既に
+  close済みだったことを示します。どちらも承認ではなく、この停止ではreceiptを作りません。マージはレビューの完了を
+  待ってから行ってください。
+- 変更された制御用パスを拒否した場合、receiptは`PREFLIGHT_REJECTED`のまま、`source_reason: control_path`と
+  `next_action: separate_independent_review`を追加します。同じbase/headに対する別の独立レビューを手配してください。
+  自動では始まらず、再試行でもありません。`.github/workflows/`直下のファイルは引き続きレビューできます。
 
 ## 現在の状態 — 2026-11-12
 

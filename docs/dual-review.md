@@ -73,6 +73,19 @@ possibly unresolved serious findings. It is never approval. Receipts are operato
 assertions; hashes check consistency, not authenticity. Do not consume this as a
 required merge check or a trusted CI attestation.
 
+## Optional local pipeline evidence
+
+This read-only companion connects a [Herucchi Pipeline](https://github.com/moruku36/herucchi-pipeline) run to the review request. Use trusted, private parent directories. Set `RUN` to the directory created by `dual_review.py prepare`, `OUT` to the finalized pipeline output and `RECEIPT` to the original independent review receipt. Use the base, head and diff digest saved at preparation and the evidence digest saved at verification. Record the SHA-256 of `decision.json` separately at finalization, before handoff. Do not recover missing digests from the inputs under inspection.
+
+```sh
+python3 -IB tools/pipeline_handoff.py \
+  --run "$RUN" --out "$OUT" --receipt "$RECEIPT" \
+  --base "$BASE" --head "$HEAD" --diff-sha256 "$DIFF_SHA256" \
+  --digest "$EVIDENCE_SHA256" --decision-digest "$DECISION_SHA256"
+```
+
+Exit 1 (`BOUND_NOT_ACCEPTED`) means the supplied records agree on the checked fields and hashes. Exit 2 (`REJECTED`) means stop and inspect. Neither outcome authenticates a reviewer, verifies a proof, reads the current PR, starts a provider, replaces a lane receipt or authorizes a merge. Check current base/head and follow the normal two-review and human gates. Keep this separate from public CI artifacts.
+
 ## Verification and remaining work
 
 The preceding OCR development trial remains **10/10 cases, 3 invocations**.

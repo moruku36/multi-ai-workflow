@@ -65,6 +65,19 @@ python3 tools/dual_review.py status --run /absolute/private/parent/new-dual-revi
 重大指摘が残っている場合もあります。記録は操作者の申告で、ハッシュは整合性確認に限られます。
 必須マージチェックや信頼されたCI証明として使わないでください。
 
+## ローカルの検証記録を照合する（任意）
+
+[Herucchi Pipeline](https://github.com/moruku36/herucchi-pipeline) の結果と審査依頼を読み取り専用で照合します。信頼できる非公開の親ディレクトリを使用してください。`RUN` は `dual_review.py prepare` の出力先、`OUT` はパイプライン確定後の出力先、`RECEIPT` は独立レビュー受領票の原本です。準備時に保存したbase・head・差分ハッシュと検証時の証跡ハッシュを使います。`decision.json` のSHA-256は確定直後、引き渡す前に別保管してください。紛失した値を照合対象から計算し直さないでください。
+
+```sh
+python3 -IB tools/pipeline_handoff.py \
+  --run "$RUN" --out "$OUT" --receipt "$RECEIPT" \
+  --base "$BASE" --head "$HEAD" --diff-sha256 "$DIFF_SHA256" \
+  --digest "$EVIDENCE_SHA256" --decision-digest "$DECISION_SHA256"
+```
+
+終了1（`BOUND_NOT_ACCEPTED`）は対象項目とハッシュの一致、終了2（`REJECTED`）は要確認です。レビュー実施者の認証、証明の再検証、現在のPRの取得、外部モデルの起動、2系統の受領票の代替、マージ承認は行いません。最新のbaseとheadを確認し、通常の2系統審査と人の受入を別途行います。公開CIの成果物には含めないでください。
+
 ## 検証と残件
 
 先のOCR試行は **累計10/10件・3回実行** のままです。
