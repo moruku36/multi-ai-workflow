@@ -86,7 +86,7 @@ jobs:
         if: always() && steps.review.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: dual-review-${{ github.event.workflow_run.pull_requests[0].number }}-${{ github.event.workflow_run.head_sha }}-${{ github.run_attempt }}
+          name: dual-review-${{ github.event.workflow_run.pull_requests[0].number || format('signal-{0}', github.event.workflow_run.id) }}-${{ github.event.workflow_run.head_sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dual-review-results/receipt.json
           if-no-files-found: error
           retention-days: 7

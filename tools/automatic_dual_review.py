@@ -583,12 +583,19 @@ def publish():
         raise ValueError('review incomplete')
 
 
-def current_signal():
+def current_signal(*, verifying=False):
+    """Only verify-signal may recover a missing association; main reuses what it pinned."""
     review_admission.require_first_attempt(os.environ)
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+    pin = Path(os.environ['RUNNER_TEMP']) / 'dual-review-signal.json'
     try:
-        return review_trigger.resolve(api, event, os.environ['GITHUB_REPOSITORY'],
-                                      os.environ['GITHUB_EVENT_NAME'])
+        pr = review_trigger.resolve(
+            api, event, os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_EVENT_NAME'],
+            review_trigger.recover if verifying
+            else lambda _api, run, _repository: review_trigger.pinned(pin, run))
+        if verifying and event['workflow_run']['pull_requests'] == []:
+            review_trigger.save_pin(pin, event['workflow_run'], pr)
+        return pr
     except review_trigger.SignalUnbound:
         print('Review not started: signal_unbound')
         raise
@@ -693,7 +700,7 @@ def entry(argv):
     if argv == ['publish']:
         publish()
     elif argv == ['verify-signal']:
-        current_signal()
+        current_signal(verifying=True)
     elif not argv:
         main()
     else:

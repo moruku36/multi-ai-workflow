@@ -34,10 +34,19 @@
   binaries, symlinks, submodules and executable files are still rejected.
 - The receipt records `review_mode`, the manifest of the original blobs and the covered paths. Coverage is what was
   sent and what the model says it reviewed. It is not proof of review quality.
-- Two early stops print a fixed line in the run log. `Review not started: signal_unbound` means that GitHub associated
-  no PR with the signal; the controller does not guess one. `Review not started: pr_closed` means that the matched PR
-  was already closed. Neither is an approval, and neither stop writes a receipt. Wait for the review to complete
-  before merging.
+- GitHub can deliver a signal without its PR. The controller then reads that same signal run once more, by its id. It
+  continues only if the run's identity is unchanged and it names exactly one PR, which must pass every usual live
+  check and still be on the signal's branch. It never searches by branch or commit and never retries. The PR, base
+  and head verified first are pinned for the rest of the job; if they move, the run stops. This recovery is checked
+  offline only and is not accepted live.
+- Two early stops print a fixed line in the run log. `Review not started: signal_unbound` means that no single PR could
+  be bound to the signal, even after that read; the controller does not guess one. `Review not started: pr_closed`
+  means that the matched PR was already closed. Neither is an approval, and neither stop writes a receipt.
+- Merging early can cause either stop, and recovery does not review a closed PR. A successful
+  `Dual review PR signal` run only means that the notification was sent; it is not a review. Before merging, wait until
+  `dual-review-receipt` is completed for the current base and head, then finish the human checks: resolve its findings
+  and gaps, and confirm independence and acceptance. A missing or unfinished receipt means not reviewed. This is a
+  working rule: the controller does not block a merge.
 - If a changed control path is rejected, the receipt stays `PREFLIGHT_REJECTED` and adds `source_reason: control_path`
   and `next_action: separate_independent_review`. Arrange a separate independent review of the same base and head.
   It is not started automatically, and this is not a retry. Files directly in `.github/workflows/` remain reviewable.
@@ -54,7 +63,7 @@ turn failed reviews into successful evidence or activate the
 
 ## What runs
 
-Opening, updating, reopening, or marking a same-repository PR by a human account ready against main runs, whether or not the review is activated, a signal with no checkout, credentials, artifacts or cache. Its successful first attempt queues the trusted default-branch reviewer via `workflow_run`. The reviewer re-reads the PR from GitHub; an absent, ambiguous, stale, draft, fork or bot (such as Dependabot) association stops before provider calls. The existing review cap, deduplication and GitHub Check are unchanged. This trigger migration requires a hosted test after merge; an offline test cannot establish GitHub delivery behavior.
+Opening, updating, reopening, or marking a same-repository PR by a human account ready against main runs, whether or not the review is activated, a signal with no checkout, credentials, artifacts or cache. Its successful first attempt queues the trusted default-branch reviewer via `workflow_run`. The reviewer re-reads the PR from GitHub; an absent (after the single recovery read [above](#bounded-route)), ambiguous, stale, draft, fork or bot (such as Dependabot) association stops before provider calls. The existing review cap, deduplication and GitHub Check are unchanged. This trigger migration requires a hosted test after merge; an offline test cannot establish GitHub delivery behavior.
 
 Historical lane description (see the provider update above):
 
