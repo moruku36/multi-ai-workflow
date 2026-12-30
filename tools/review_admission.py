@@ -4,6 +4,7 @@ Every check fails closed. Nothing here reads policy, labels or text from a PR.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import timedelta
 from enum import Enum
 
@@ -12,11 +13,31 @@ DAY_MARGIN = timedelta(minutes=15)  # The job is cancelled after 10.
 RECEIPT = 'dual-review-receipt'
 LEDGER = 'dual-review-budget-'
 LEDGER_COMMIT = 'f715e63bc2a76a02984c171d87d0b3bc94931676'  # On main; never changes.
+RESERVATION_STAGES = ('receipt_lookup', 'receipt_create', 'receipt_readback',
+                      'ledger_create', 'ledger_readback')
 
 
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+class ReservationFailed(ValueError):
+    """A reservation stopped at a fixed stage. It may still have persisted; never replay it."""
+
+    def __init__(self, stage):
+        require(stage in RESERVATION_STAGES, 'unknown reservation stage')
+        super().__init__('reservation failed or outcome unknown; reconcile before retry')
+        self.stage = stage
+
+
+@contextmanager
+def reservation_step(stage):
+    """Replace any failure with its fixed stage and message; never reuse the original text."""
+    try:
+        yield
+    except Exception:
+        raise ReservationFailed(stage) from None
 
 
 def require_first_attempt(environ):
@@ -140,21 +161,24 @@ def require_daily_budget(api, repository, day):
 def claim_slot(api, repository, day, identity):
     """Write first, then count: concurrent writers beyond the daily limit may not spend."""
     name = LEDGER + day
-    slot = api('POST', f'/repos/{repository}/check-runs', {
-        'name': name, 'head_sha': LEDGER_COMMIT, 'external_id': identity,
-        'status': 'completed', 'conclusion': 'neutral', 'output': {
-            'title': 'One automatic review reserved', 'summary': 'Ledger entry. Do not delete.'}})
-    rows = slots(api, repository, day)
-    require(all(type(row) is dict and type(row.get('id')) is int for row in rows)
-            and len({row['id'] for row in rows}) == len(rows), 'invalid ledger')
-    mine = [row for row in rows if type(slot.get('id')) is int and row['id'] == slot['id']]
-    require(len(mine) == 1 and mine[0].get('name') == name
-            and mine[0].get('head_sha') == LEDGER_COMMIT
-            and mine[0].get('external_id') == identity
-            and (mine[0].get('app') or {}).get('slug') == 'github-actions',
-            'ledger readback differs; do not spend')
-    first = sorted(row['id'] for row in rows)[:MAX_RESERVATIONS_PER_UTC_DAY]
-    require(slot['id'] in first, 'daily reservation budget exhausted')
+    with reservation_step('ledger_create'):
+        slot = api('POST', f'/repos/{repository}/check-runs', {
+            'name': name, 'head_sha': LEDGER_COMMIT, 'external_id': identity,
+            'status': 'completed', 'conclusion': 'neutral', 'output': {
+                'title': 'One automatic review reserved',
+                'summary': 'Ledger entry. Do not delete.'}})
+    with reservation_step('ledger_readback'):
+        rows = slots(api, repository, day)
+        require(all(type(row) is dict and type(row.get('id')) is int for row in rows)
+                and len({row['id'] for row in rows}) == len(rows), 'invalid ledger')
+        mine = [row for row in rows if type(slot.get('id')) is int and row['id'] == slot['id']]
+        require(len(mine) == 1 and mine[0].get('name') == name
+                and mine[0].get('head_sha') == LEDGER_COMMIT
+                and mine[0].get('external_id') == identity
+                and (mine[0].get('app') or {}).get('slug') == 'github-actions',
+                'ledger readback differs; do not spend')
+        first = sorted(row['id'] for row in rows)[:MAX_RESERVATIONS_PER_UTC_DAY]
+        require(slot['id'] in first, 'daily reservation budget exhausted')
 
 
 def require_readback(row, identity, head, check_id):

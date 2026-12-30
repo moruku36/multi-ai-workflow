@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Trusted PR controller. Never execute PR code. No automatic API retries."""
+"""Trusted PR controller. Never execute PR code.
+
+No automatic API retries, with one exception: reading back the receipt Check this run just
+created is repeated once if it times out. Writes and provider calls are never repeated.
+"""
 from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
@@ -535,20 +539,32 @@ def api(method, path, payload=None):
         conn.close()
 
 
+def read_created_receipt(repository, check_id):
+    """Read one Check by its known id; repeat that read once, and only if it timed out."""
+    path = '/repos/' + repository + '/check-runs/' + str(check_id)
+    try:
+        return api('GET', path)
+    except TimeoutError:
+        return api('GET', path)
+
+
 def reserve(repository, base, head):
     prefix = '/repos/' + repository
     identity = base + ':' + head
-    rows = review_admission.receipts(api, repository, head)
-    if any(r.get('external_id') == identity for r in rows):
-        raise ValueError('already reserved; inspect previous run, no replay')
-    check_id = api('POST', prefix + '/check-runs', {'name': review_admission.RECEIPT,
-        'head_sha': head, 'external_id': identity, 'status': 'in_progress',
-        'output': {'title': 'Two reviews reserved',
-                   'summary': 'Unknown outcomes are not retried automatically.'}})['id']
-    if type(check_id) is not int:
-        raise ValueError('reservation outcome unknown; do not spend')
-    review_admission.require_readback(
-        api('GET', prefix + '/check-runs/' + str(check_id)), identity, head, check_id)
+    with review_admission.reservation_step('receipt_lookup'):
+        rows = review_admission.receipts(api, repository, head)
+        if any(r.get('external_id') == identity for r in rows):
+            raise ValueError('already reserved; inspect previous run, no replay')
+    with review_admission.reservation_step('receipt_create'):
+        check_id = api('POST', prefix + '/check-runs', {'name': review_admission.RECEIPT,
+            'head_sha': head, 'external_id': identity, 'status': 'in_progress',
+            'output': {'title': 'Two reviews reserved',
+                       'summary': 'Unknown outcomes are not retried automatically.'}})['id']
+        if type(check_id) is not int:
+            raise ValueError('reservation outcome unknown; do not spend')
+    with review_admission.reservation_step('receipt_readback'):
+        review_admission.require_readback(
+            read_created_receipt(repository, check_id), identity, head, check_id)
     return check_id
 
 
@@ -645,8 +661,12 @@ def run_review(pr, repository):
         # Eligibility comes first; an attempted reservation may have persisted
         # even if its response is lost. Never continue or replay on failure.
         report['status'] = 'RESERVATION_FAILED_OR_UNKNOWN'
-        check_id = reserve(repository, base, head)
-        review_admission.claim_slot(api, repository, day, base + ':' + head)
+        try:
+            check_id = reserve(repository, base, head)
+            review_admission.claim_slot(api, repository, day, base + ':' + head)
+        except review_admission.ReservationFailed as exc:
+            report['reservation_stage'] = exc.stage  # A fixed code, never exception text.
+            raise
         report['status'] = 'INCOMPLETE'
         for lane in ('alibaba', 'cloudflare'):
             try:

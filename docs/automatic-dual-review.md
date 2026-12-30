@@ -50,6 +50,13 @@
 - If a changed control path is rejected, the receipt stays `PREFLIGHT_REJECTED` and adds `source_reason: control_path`
   and `next_action: separate_independent_review`. Arrange a separate independent review of the same base and head.
   It is not started automatically, and this is not a retry. Files directly in `.github/workflows/` remain reviewable.
+- If a reservation step fails, the receipt stays `RESERVATION_FAILED_OR_UNKNOWN` and adds `reservation_stage`:
+  `receipt_lookup`, `receipt_create`, `receipt_readback`, `ledger_create` or `ledger_readback`. This names the step
+  that stopped, not the cause, and holds no error text. The Check or ledger entry may still exist, so reconcile by
+  hand. No provider is called, and the reservation is neither completed nor replayed automatically.
+- Only one GitHub read is retried on failure: if reading back the receipt Check that this run just created times out, the
+  same read by the same id is made once more. A second timeout, any other error or a mismatch stops the run. Writes,
+  other reads, provider calls and the workflow are never retried. This is checked offline only, not accepted live.
 
 ## Current state — 2026-11-12
 

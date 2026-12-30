@@ -48,6 +48,13 @@
 - 変更された制御用パスを拒否した場合、receiptは`PREFLIGHT_REJECTED`のまま、`source_reason: control_path`と
   `next_action: separate_independent_review`を追加します。同じbase/headに対する別の独立レビューを手配してください。
   自動では始まらず、再試行でもありません。`.github/workflows/`直下のファイルは引き続きレビューできます。
+- 予約の途中で失敗した場合、receiptは`RESERVATION_FAILED_OR_UNKNOWN`のまま、`reservation_stage`を追加します。値は
+  `receipt_lookup`、`receipt_create`、`receipt_readback`、`ledger_create`、`ledger_readback`のいずれかです。これは
+  停止した段階を示すもので、原因ではなく、エラー本文も含みません。Checkや台帳の記録は残っている可能性があるため、
+  人が照合してください。providerは呼び出さず、予約の自動完了も自動再実行もしません。
+- 失敗時に再試行するGitHubの読取りは1か所だけです。この実行が作成した直後のreceipt Checkの読み直しがtimeoutした場合に
+  限り、同じidの同じ読取りをもう1回だけ行います。再度のtimeout、その他のエラー、不一致なら停止します。書込み、他の
+  読取り、provider呼出し、workflowは再試行しません。オフラインでの確認だけで、liveでは受け入れていません。
 
 ## 現在の状態 — 2026-11-12
 

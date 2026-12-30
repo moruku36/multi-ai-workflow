@@ -339,6 +339,82 @@ class Admission(unittest.TestCase):
             with self.assertRaises(ValueError):
                 auto.reserve("example/repo", BASE, HEAD)
 
+    def disturb(self, h, matches, fault):
+        """The original fake always acts first, so a faulted POST has still persisted."""
+        real, seen = h.api.side_effect, []
+
+        def api(method, path, payload=None):
+            reply = real(method, path, payload)
+            if not matches(method, path, payload):
+                return reply
+            seen.append(path)
+            return fault(len(seen), reply)
+        h.api.side_effect = api
+
+    def reservation_calls(self, h, reads, posts):
+        calls = [c.args for c in h.api.call_args_list]
+        self.assertEqual([c[1] for c in calls if c[0] == "GET" and "/check-runs/" in c[1]],
+                         ["/repos/example/repo/check-runs/7"] * reads)
+        self.assertEqual(len([c for c in calls if c[0] == "POST"]), posts)
+
+    def reservation_unknown(self, h, stage, reads, posts):
+        with self.assertRaises((TimeoutError, ValueError)):
+            auto.run_review(h.event['pull_request'], 'example/repo')
+        self.reservation_calls(h, reads, posts)
+        h.alibaba.assert_not_called()
+        h.cloudflare.assert_not_called()
+        self.assertFalse(h.outcome.exists())
+        self.assertEqual(h.patched, [])
+        text = h.receipt.read_bytes().decode()
+        self.assertNotIn("PRIVATE", text)
+        saved = json.loads(text)
+        self.assertEqual((saved["status"], saved["lanes"], saved.get("reservation_stage")),
+                         ("RESERVATION_FAILED_OR_UNKNOWN", {}, stage))
+
+    def test_receipt_readback_timeout_is_read_once_more_then_spends(self):
+        def fault(seen, reply):
+            if seen == 1:
+                raise TimeoutError("PRIVATE_TIMEOUT")
+            return reply
+        with offline() as h:
+            ready(h)
+            self.disturb(h, lambda _m, path, _p: path.endswith("/check-runs/7"), fault)
+            auto.run_review(h.event['pull_request'], 'example/repo')
+            self.reservation_calls(h, reads=2, posts=2)
+            h.alibaba.assert_called_once()
+            h.cloudflare.assert_called_once()
+            self.assertEqual(json.loads(h.receipt.read_bytes())["status"],
+                             "BOTH_RECORDED_NOT_ACCEPTED")
+
+    def test_persistent_receipt_readback_timeout_stops_after_two_reads(self):
+        def fault(_seen, _reply):
+            raise TimeoutError("PRIVATE_TIMEOUT")
+        with offline() as h:
+            ready(h)
+            self.disturb(h, lambda _m, path, _p: path.endswith("/check-runs/7"), fault)
+            self.reservation_unknown(h, "receipt_readback", reads=2, posts=1)
+            self.assertEqual(h.ledger, [])
+
+    def test_persisted_ledger_post_that_times_out_is_never_replayed(self):
+        def fault(_seen, _reply):
+            raise TimeoutError("PRIVATE_TIMEOUT")
+        with offline() as h:
+            ready(h)
+            self.disturb(h, lambda method, _path, payload: method == "POST"
+                         and payload["name"].startswith(admission.LEDGER), fault)
+            self.reservation_unknown(h, "ledger_create", reads=1, posts=2)
+            self.assertEqual(len(h.ledger), 1)
+
+    def test_wrong_receipt_identity_is_not_read_again(self):
+        # Only the first read is wrong: a retry would wrongly go on to spend.
+        def fault(seen, reply):
+            return {**reply, "external_id": "PRIVATE_IDENTITY"} if seen == 1 else reply
+        with offline() as h:
+            ready(h)
+            self.disturb(h, lambda _m, path, _p: path.endswith("/check-runs/7"), fault)
+            self.reservation_unknown(h, "receipt_readback", reads=1, posts=1)
+            self.assertEqual(h.ledger, [])
+
     def test_control_paths_are_rejected_anywhere_in_the_tree(self):
         for path in (".opencodereview/rule.json", "a/.OpenCodeReview/x", ".gitattributes",
                      "sub/.gitattributes", "pkg/rule.json", "pkg/CONFIG.JSON", ".github/x.yml",
