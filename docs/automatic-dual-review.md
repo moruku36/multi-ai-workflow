@@ -25,6 +25,22 @@
 - The prompt asks MiMo to check shown tests, docs and error handling, give evidence, omit claims it refutes and put
   uncertainty in `unresolved`. This is guidance, not a guarantee: findings and gaps in an accepted reply are not
   filtered by quality, so they still need human review.
+- The prompt also states the reply format: one JSON object without Markdown and with exactly four fields. These are the
+  batch's exact `batch_id`, every path once in `reviewed_paths` (deleted files too), `findings` and `unresolved`, with
+  `[]` when either of the last two is empty. The `batch_id` is our own digest and the only value that varies in the
+  system message; paths, diffs and context stay in the user message as untrusted data.
+- If a MiMo reply fails validation, the lane stops before the next batch, with no retry and no repair of the reply. At
+  `failure_stage: output_coverage` only, its diagnostics can add one fixed `coverage_reason`:
+  - Response: `envelope_json`, `envelope_shape`, `model`, `choices`, `finish_reason`, `message`, `refusal`, `tools`,
+    `content`
+  - Report: `report_json`, `report_shape`, `report_keys`, `batch_id`
+  - Paths: `paths_type`, `paths_duplicate`, `paths_extra`, `paths_missing`
+  - Items: `gaps`, `findings`
+  - All batches together: `reply_count`, `plan_coverage`, `findings_limit`, `gaps_limit`
+
+  It names the first check that failed, not the cause, and holds no reply text or paths. Replies rejected earlier, by
+  the relay, stop at another stage without it. The security lane never has it. The prompt format and these codes are for
+  offline checks so far; no live run has shown that they reduce failures.
 - Path, size, attempt and time limits of both lanes are checked before any provider call. At 30 seconds per request,
   this controller can plan at most 5 batches; the ceiling of 8 attempts is unchanged. A file whose diff does not fit in
   one request blocks the review; nothing is cut.

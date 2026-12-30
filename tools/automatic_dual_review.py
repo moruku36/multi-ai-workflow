@@ -239,7 +239,7 @@ def prepare_review(repo, base, head, *, seconds=None):
 
 def planned_alibaba(binary, plan, *, attempt_cap=None, attempt_deadline=None):
     """Send exactly the prepared batches, one attempt each. No CLI agent loop, no tools."""
-    stage, relay = 'preflight', None
+    stage, relay, coverage_reason = 'preflight', None, None
     try:
         _binary, digest = connection.checked_binary(binary)  # It supplied the rules.
         stage = 'relay_setup'
@@ -264,10 +264,16 @@ def planned_alibaba(binary, plan, *, attempt_cap=None, attempt_deadline=None):
         return {**report, 'review_mode': bounded_review.MODE, 'binary_sha256': digest,
                 **review_providers.reviewer('alibaba', connection.MODEL),
                 **{key: value for key, value in stats.items() if key != 'failure_stage'}}
-    except Exception:
+    except Exception as exc:
         if relay is not None:
             relay.halted = True
-    raise LaneError('alibaba', stage, relay) from None
+        if stage == 'output_coverage' and type(exc) is bounded_review.CoverageError:
+            coverage_reason = exc.reason
+    error = LaneError('alibaba', stage, relay)
+    if coverage_reason is not None:
+        error.diagnostics = safe_diagnostics(error.lane, {
+            **error.diagnostics, 'coverage_reason': coverage_reason})
+    raise error from None
 
 
 def alibaba(binary, snapshots, *, attempt_cap=None, attempt_deadline=None):
