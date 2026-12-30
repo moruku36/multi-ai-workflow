@@ -344,28 +344,19 @@ def immutable_sources(auto, limits, deadline, repository, base, head):
                 "https://github.com/" + repository + ".git", base, head, fetch=True)
         for value in (base, head):
             require(git.run(repo, "rev-parse", "--verify", value + "^{commit}").decode().strip() == value)
-        # Keep auto.collect's actual 20-path/64-KiB/binary/mode/symlink gates,
-        # while bounding each of its Git outputs before decoding/allocation.
+        # The same preparation as the PR controller: path, mode, diff and request
+        # limits, with each Git output bounded before decoding/allocation. No PR
+        # content is written to disk and no provider is called here.
         previous = auto.git
         auto.git = git.run
         try:
-            binding, diff, snapshots = auto.collect(repo, base, head)
+            binding, diff, plan = auto.prepare_review(
+                repo, base, head, seconds=dict.fromkeys(LANES, limits["lane_timeout_seconds"]))
         finally:
             auto.git = previous
         sha(binding["base_sha"])
         require(binding["head_sha"] == head)
-        # The real Alibaba adapter materializes only these snapshots, not a
-        # checkout. Never let target-controlled Git/OCR control files become
-        # executable configuration in that scaffolding. Reject rather than omit.
-        for path in snapshots:
-            parts = path.casefold().split("/")
-            if any(p.startswith(".") or "opencodereview" in p
-                   or p in ("config.json", "rule.json") for p in parts):
-                import review_admission
-                raise review_admission.SourceRejected(
-                    review_admission.SourceReason.CONTROL_PATH,
-                    "control path unsupported")
-        yield {"base_tip_sha": base, **binding}, diff, snapshots
+        yield {"base_tip_sha": base, **binding}, diff, plan
 
 
 def plain(value, maximum=512):
@@ -418,6 +409,11 @@ def lane_metadata(auto, lane, result):
     stats = auto.safe_diagnostics(lane, result)
     for key in ("completed_responses", "relay_halted", "cli_exit_code"):
         record[key] = stats[key]
+    if "review_mode" in result:
+        require(result["review_mode"] == auto.bounded_review.MODE)
+        record["review_mode"] = result["review_mode"]
+        if lane == "alibaba":  # Paths the model reported, equal to every changed path.
+            record["covered_path_count"] = positive(len(result["covered_paths"]))
     if lane == "alibaba":
         digest = result.get("binary_sha256")
         require(digest in auto.connection.BINARY_HASHES)

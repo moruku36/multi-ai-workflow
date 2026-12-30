@@ -8,6 +8,26 @@
 >
 > **Later on 2026-11-30:** this version was activated. As of #88, all seven reservations of that day completed both
 > lanes, each with findings or gaps. Review quality, the daily stop and the deadline kill are not accepted live.
+>
+> **2026-12-30 (source, not accepted live):** both this controller and the central hub now use one bounded route.
+> The descriptions below of the CLI's review loop, `local_replies`, the 64 KiB before/after source limit and the
+> rejection of all of `.github/` record the earlier route. See [Bounded route](#bounded-route).
+
+## Bounded route
+
+- The pinned CLI no longer runs a review. It only names the rule for each changed path (`delegate rule`), in an
+  empty repository. A missing, repeated or extra path stops the run.
+- MiMo gets fixed batches without tools: each file's rule, its full diff and a few nearby lines. One request per
+  batch, no retry and no fallback to the earlier loop. Each reply must list exactly the paths of its batch.
+- Path, size, attempt and time limits of both lanes are checked before any provider call. At 30 seconds per request,
+  this controller can plan at most 5 batches; the ceiling of 8 attempts is unchanged. A file whose diff does not fit in
+  one request blocks the review; nothing is cut.
+- Large files with a small diff are reviewable, because whole files are neither read nor sent. The limits of 20
+  paths and 64 KiB of original diff remain.
+- Files directly in `.github/workflows/` are reviewed as data, never used as configuration. Other control paths,
+  binaries, symlinks, submodules and executable files are still rejected.
+- The receipt records `review_mode`, the manifest of the original blobs and the covered paths. Coverage is what was
+  sent and what the model says it reviewed. It is not proof of review quality.
 
 ## Current state — 2026-11-12
 

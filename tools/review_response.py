@@ -50,6 +50,10 @@ def canonical(raw):
     require(content is None or type(content) is str)
     require(calls is None or type(calls) is list)
     rebuilt = {'role': 'assistant', 'content': content}
+    refusal = message.get('refusal')
+    require(refusal is None or type(refusal) is str)
+    if refusal:  # Kept, so that later validation cannot mistake it for an answer.
+        rebuilt['refusal'] = refusal
     if calls:
         rebuilt['tool_calls'] = [tool_call(call) for call in calls]
     if type(message.get('reasoning_content')) is str:
