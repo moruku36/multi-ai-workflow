@@ -70,9 +70,16 @@
   `receipt_lookup`, `receipt_create`, `receipt_readback`, `ledger_create` or `ledger_readback`. This names the step
   that stopped, not the cause, and holds no error text. The Check or ledger entry may still exist, so reconcile by
   hand. No provider is called, and the reservation is neither completed nor replayed automatically.
-- Only one GitHub read is retried on failure: if reading back the receipt Check that this run just created times out, the
-  same read by the same id is made once more. A second timeout, any other error or a mismatch stops the run. Writes,
-  other reads, provider calls and the workflow are never retried. This is checked offline only, not accepted live.
+- Only one GitHub read is retried on failure: reading back the receipt Check that this run just created. If it times
+  out, or returns 404, the same id is read once more; only a 404 waits 1 second first. Both cases share one limit of
+  2 reads in total. A 404 here does not prove a propagation delay. A 403, any other error, a mismatch or a failed
+  second read stops the run. Writes, other reads, provider calls and the workflow are never retried.
+- Only if that readback fails, the receipt also adds `receipt_readback`: `attempts` (reads made, 1 or 2), `reason` (why
+  the last read failed) and, only after a second read, `first` (why the first one failed). The codes are fixed:
+  `http_401`, `http_403`, `http_404`, `http_429`, `http_5xx`, `http_other`, `timeout`, `transport` (connection failure),
+  `invalid_response` (unreadable reply), `mismatch` (the reply is not the expected reservation) and `unexpected`. They
+  classify what was observed, not the root cause, and hold no error text, headers or reply values. A readback that
+  succeeds on the second read is not recorded. The retry and these codes are checked offline only, not accepted live.
 
 ## Current state — 2026-11-12
 

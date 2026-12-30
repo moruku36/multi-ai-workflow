@@ -2,7 +2,8 @@
 """Trusted PR controller. Never execute PR code.
 
 No automatic API retries, with one exception: reading back the receipt Check this run just
-created is repeated once if it times out. Writes and provider calls are never repeated.
+created is repeated once, by the same ID, after a timeout or an HTTP 404 (1 second delay for
+the 404 only). Writes and provider calls are never repeated.
 """
 from __future__ import annotations
 from datetime import datetime, timezone
@@ -530,6 +531,14 @@ def cloudflare(diff, snapshots, *, attempt_cap=None, attempt_deadline=None):
     raise LaneError('cloudflare', stage, relay) from None
 
 
+class GitHubHTTPError(ValueError):
+    """An unexpected HTTP status. Holds the number only, never the reply, path or headers."""
+
+    def __init__(self, status):
+        super().__init__('GitHub operation failed; reconcile before retry')
+        self.status = status if type(status) is int else None
+
+
 def api(method, path, payload=None):
     conn = http.client.HTTPSConnection('api.github.com', timeout=30)
     try:
@@ -539,19 +548,59 @@ def api(method, path, payload=None):
             'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28'})
         response = conn.getresponse()
         if response.status not in (200, 201):
-            raise ValueError('GitHub operation failed; reconcile before retry')
+            raise GitHubHTTPError(response.status)
         return json.loads(response.read(4_000_000))
     finally:
         conn.close()
 
 
-def read_created_receipt(repository, check_id):
-    """Read one Check by its known id; repeat that read once, and only if it timed out."""
+class ReceiptReadbackFailed(review_admission.ReservationFailed):
+    """Carries only an attempt count and fixed reason codes, never exception or reply text."""
+
+    def __init__(self, attempts, first, reason):
+        super().__init__('receipt_readback')
+        self.detail = {'attempts': attempts, **({'first': first} if attempts == 2 else {}),
+                       'reason': reason}
+
+
+def fetch_failure_reason(exc):
+    """A fixed code from the exception's type. Order matters: several are subclasses."""
+    if isinstance(exc, GitHubHTTPError):
+        if type(exc.status) is int and 500 <= exc.status <= 599:
+            return 'http_5xx'
+        return {401: 'http_401', 403: 'http_403', 404: 'http_404',
+                429: 'http_429'}.get(exc.status, 'http_other')
+    if isinstance(exc, TimeoutError):
+        return 'timeout'
+    if isinstance(exc, (OSError, http.client.HTTPException)):
+        return 'transport'
+    return 'invalid_response' if isinstance(exc, ValueError) else 'unexpected'
+
+
+def read_created_receipt(repository, check_id, identity, head):
+    """Read and verify one Check by its known id, at most twice in total.
+
+    Only a timeout, or a 404 for the id GitHub just returned, allows the second read.
+    A reply that differs from the reservation is never read again.
+    """
     path = '/repos/' + repository + '/check-runs/' + str(check_id)
+    attempts, first, fetched = 1, None, False
     try:
-        return api('GET', path)
-    except TimeoutError:
-        return api('GET', path)
+        try:
+            row = api('GET', path)
+        except (TimeoutError, GitHubHTTPError) as exc:
+            first = fetch_failure_reason(exc)
+            if first not in ('timeout', 'http_404'):
+                raise
+            if first == 'http_404':
+                time.sleep(1)
+            attempts = 2
+            row = api('GET', path)
+        fetched = True
+        review_admission.require_readback(row, identity, head, check_id)
+    except Exception as exc:
+        reason = 'mismatch' if fetched else fetch_failure_reason(exc)
+        raise ReceiptReadbackFailed(attempts, first, reason) from None
 
 
 def reserve(repository, base, head):
@@ -568,9 +617,7 @@ def reserve(repository, base, head):
                        'summary': 'Unknown outcomes are not retried automatically.'}})['id']
         if type(check_id) is not int:
             raise ValueError('reservation outcome unknown; do not spend')
-    with review_admission.reservation_step('receipt_readback'):
-        review_admission.require_readback(
-            read_created_receipt(repository, check_id), identity, head, check_id)
+    read_created_receipt(repository, check_id, identity, head)
     return check_id
 
 
@@ -672,6 +719,8 @@ def run_review(pr, repository):
             review_admission.claim_slot(api, repository, day, base + ':' + head)
         except review_admission.ReservationFailed as exc:
             report['reservation_stage'] = exc.stage  # A fixed code, never exception text.
+            if isinstance(exc, ReceiptReadbackFailed):
+                report['receipt_readback'] = exc.detail
             raise
         report['status'] = 'INCOMPLETE'
         for lane in ('alibaba', 'cloudflare'):
