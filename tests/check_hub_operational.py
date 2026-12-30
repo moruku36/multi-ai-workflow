@@ -418,5 +418,31 @@ class HubLivenessCases(unittest.TestCase):
             self.assertEqual(run(INSTALLATION_MASK=value), 1)
 
 
+class RestartTraceCases(unittest.TestCase):
+    """Compares offline output only; it does not test a live restart."""
+
+    # Hashes come from separately frozen synthetic fixtures.
+    EXPECTED = {
+        "normal": "5b9ac88fca00aca7e7c6e4a5fb445a9c0cacbf26c5ef5672ffac02ace2120b4e",
+        "neg": "77ec48020dfd5f0ccb59b83abd2c99dfdc1dcd5dfe8107c77618cc58db1e051e",
+    }
+
+    def test_offline_restart_traces_match_the_frozen_digests(self):
+        tests = Path(__file__).resolve().parent
+        # PYTHONPATH is relative to the explicit working directory below.
+        env = {**hub.os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": "../tools"}
+        output = {}
+        for mode in self.EXPECTED:
+            command = [sys.executable, "-B", "restart_trace.py"]
+            if mode == "neg":
+                command.append("neg")
+            result = subprocess.run(command, cwd=tests, env=env, check=True, timeout=45,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            output[mode] = result.stdout
+        self.assertNotEqual(output["normal"], output["neg"], "normal and neg outputs must differ")
+        actual = {mode: hashlib.sha256(raw).hexdigest() for mode, raw in output.items()}
+        self.assertEqual(actual, self.EXPECTED)
+
+
 if __name__ == "__main__":
     unittest.main()
