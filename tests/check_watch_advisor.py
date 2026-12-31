@@ -55,6 +55,16 @@ class WatchAdvisorTest(unittest.TestCase):
         self.assertNotIn(SECRET.encode(), done.stdout)
         return json.loads(done.stdout)
 
+    def test_fractional_utc_and_offset_windows(self):
+        moment = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=60)
+        layout = "%Y-%m-%dT%H:%M:%S"
+        utc = moment.strftime(layout) + ".0Z"
+        offset = moment.astimezone(timezone(timedelta(hours=9))).strftime(layout) + ".00000+09:00"
+        raw = export(rows(claude_week={"value": 64, "observed": utc},
+                          claude_session={"value": 41, "observed": offset}))
+        claude = self.advise(raw)["providers"]["claude"]
+        self.assertEqual((claude["status"], claude["remaining"]), ("ok", 41))
+
     def test_maps_exact_pairs_with_reviewer_and_totals(self):
         items = rows(claude_session={"direction": "used", "value": 25, "reset": stamp(7200), "note": SECRET},
                      codex_week={"direction": "used", "value": 30, "name": SECRET, "cost": 1.25, "tokens": 9},

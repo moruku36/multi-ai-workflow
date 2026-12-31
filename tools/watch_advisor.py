@@ -26,18 +26,30 @@ PAIRS = {
 KNOWN_IDS = {item_id for pair in PAIRS.values() for item_id in pair}
 SECOND = timedelta(seconds=1)
 TIMESTAMP = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
-    r"T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?"
-    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+    r"(?P<datetime>[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9])(?:\.(?P<fraction>[0-9]+))?"
+    r"(?P<zone>Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
 )
 
 
 def parse_time(text):
     """Return an aware UTC datetime, or None when the timestamp is invalid."""
-    if not isinstance(text, str) or not TIMESTAMP.fullmatch(text):
+    if not isinstance(text, str):
         return None
+    match = TIMESTAMP.fullmatch(text)
+    if not match:
+        return None
+    # Before Python 3.11, fromisoformat rejects "Z" and fractions that are not
+    # exactly 3 or 6 digits, so normalize both; extra digits are truncated, as
+    # newer versions do.
+    fraction = match.group("fraction")
+    zone = match.group("zone")
+    normalized = match.group("datetime")
+    if fraction is not None:
+        normalized += "." + fraction[:6].ljust(6, "0")
+    normalized += "+00:00" if zone == "Z" else zone
     try:
-        return datetime.fromisoformat(text).astimezone(timezone.utc)
+        return datetime.fromisoformat(normalized).astimezone(timezone.utc)
     except (ValueError, OverflowError):
         return None
 
